@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { VoicePullProgress } from '../../electron/types'
+import type { ChatSendResult, VoicePullProgress } from '../../electron/types'
 import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, makeReviewItem, makeVoiceStatus } from './lkv'
 
 // The microphone and speakers are faked: each startMic() hands the test a
@@ -8,6 +8,9 @@ import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, ma
 const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }> = []
 let micError: unknown = null
 const spoken: string[] = []
+/** Sentences handed to a speech queue as they arrive (#414). */
+const queued: string[] = []
+const queueStops: Array<ReturnType<typeof vi.fn>> = []
 vi.mock('../../src/features/voice/audio', async (orig) => {
   const real = await orig<typeof import('../../src/features/voice/audio')>()
   const utter = (text: string) => {
@@ -24,6 +27,26 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
     }),
     speakText: vi.fn((text: string) => utter(text)),
     speakSentences: vi.fn((s: string[]) => utter(s.join(' '))),
+    createSpeechQueue: vi.fn((_s: unknown, _st: unknown, onFallback?: (why: string) => void) => {
+      const parts: string[] = []
+      let finish: () => void = () => undefined
+      const done = new Promise<void>((r) => (finish = r))
+      const stop = vi.fn(() => finish())
+      queueStops.push(stop)
+      return {
+        done,
+        push: (t: string) => {
+          parts.push(t)
+          queued.push(t)
+          if (t === 'Fail.') onFallback?.('speech down')
+        },
+        end: () => {
+          spoken.push(parts.join(' '))
+          finish()
+        },
+        stop,
+      }
+    }),
   }
 })
 
@@ -54,6 +77,8 @@ async function speakTurn() {
 beforeEach(() => {
   mics.length = 0
   spoken.length = 0
+  queued.length = 0
+  queueStops.length = 0
   micError = null
 })
 
@@ -245,7 +270,13 @@ describe('Talk it through (#413)', () => {
     expect(await screen.findByText(/Mitochondria make ATP/)).toBeInTheDocument()
     expect(screen.queryByText(/itm_1/)).toBeNull()
     expect(lkv.chat.createSession).toHaveBeenCalledWith({ title: 'Talk: Biology', filters: { project: 'Biology' } })
-    expect(lkv.chat.send).toHaveBeenCalledWith({ sessionId: 's_1', text: 'What do mitochondria do?', filters: { project: 'Biology' }, spoken: true })
+    expect(lkv.chat.send).toHaveBeenCalledWith({
+      sessionId: 's_1',
+      text: 'What do mitochondria do?',
+      filters: { project: 'Biology' },
+      spoken: true,
+      streamId: expect.stringMatching(/^stream-/),
+    })
     fireEvent.click(screen.getByText('Source: Cells'))
     expect(onOpenNote).toHaveBeenCalledWith('itm_1')
     // Same session for the next turn (conversation memory).
@@ -276,6 +307,139 @@ describe('Talk it through (#413)', () => {
     await waitFor(() => expect(mics).toHaveLength(2))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
     expect(await screen.findByRole('button', { name: 'Start talking' })).toBeInTheDocument()
+  })
+
+  it('speaks the first sentence while the reply is still being written (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string } | { streamId: string; type: 'reset' }) => void = () => undefined
+    const off = vi.fn()
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return off
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start talking' })).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Type a message'), { target: { value: 'What do mitochondria do?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => {
+      emit({ streamId: 'someone-else', type: 'delta', text: 'Ignore me. ' })
+      emit({ streamId, type: 'delta', text: 'Wrong provider. ' })
+      emit({ streamId, type: 'reset' })
+      emit({ streamId, type: 'delta', text: 'They make ATP [itm_1]. ' })
+      emit({ streamId, type: 'delta', text: 'Want a qu' })
+    })
+    // Spoken before the reply finished; citation ids never spoken or shown early.
+    expect(queued).toEqual(['They make ATP.'])
+    expect(screen.getByText(/They make ATP\. Want a qu/)).toBeInTheDocument()
+    expect(screen.queryByText(/Ignore me/)).toBeNull()
+    expect(screen.getByText('Speaking…')).toBeInTheDocument()
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'ick check?' })
+      finish({
+        assistant: makeMessage({ content: 'They make ATP [itm_1]. Want a quick check?', citations_json: JSON.stringify([{ id: 'itm_1', title: 'Cells' }]) }),
+        messages: [],
+        session: makeSession('s_1'),
+      })
+    })
+    await waitFor(() => expect(spoken).toContain('They make ATP. Want a quick check?'))
+    expect(queued).toEqual(['They make ATP.', 'Want a quick check?'])
+    expect(await screen.findByText('Source: Cells')).toBeInTheDocument()
+    expect(screen.getAllByText(/They make ATP/)).toHaveLength(1)
+    expect(off).toHaveBeenCalled()
+  })
+
+  it('stopping before the first sentence keeps the streamed reply silent (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    const startBtn = await screen.findByRole('button', { name: 'Start talking' })
+    await waitFor(() => expect(startBtn).toBeEnabled())
+    await act(async () => fireEvent.click(startBtn))
+    await waitFor(() => expect(mics).toHaveLength(1))
+    await speakTurn()
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'First sentence. Second ' })
+      finish({ assistant: makeMessage({ content: 'First sentence. Second one.' }), messages: [], session: makeSession('s_1') })
+    })
+    expect(await screen.findByText('First sentence. Second one.')).toBeInTheDocument()
+    expect(queued).toEqual([])
+    expect(spoken).toEqual([])
+  })
+
+  it('interrupting mid-reply silences the rest of it (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    const startBtn = await screen.findByRole('button', { name: 'Start talking' })
+    await waitFor(() => expect(startBtn).toBeEnabled())
+    await act(async () => fireEvent.click(startBtn))
+    await waitFor(() => expect(mics).toHaveLength(1))
+    await speakTurn()
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => emit({ streamId, type: 'delta', text: 'Fail. Two ' }))
+    expect(queued).toEqual(['Fail.'])
+    expect(screen.getByText(/didn’t answer \(speech down\)/)).toBeInTheDocument()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
+    expect(queueStops[0]).toHaveBeenCalled()
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'more. Three.' })
+      finish({ assistant: makeMessage({ content: 'Fail. Two more. Three.' }), messages: [], session: makeSession('s_1') })
+    })
+    expect(queued).toEqual(['Fail.'])
+    expect(await screen.findByText('Fail. Two more. Three.')).toBeInTheDocument()
+  })
+
+  it('a failed streamed turn stops its speech and shows the error (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let fail: (e: Error) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((_r, rej) => (fail = rej))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start talking' })).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Type a message'), { target: { value: 'Q?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => emit({ streamId, type: 'delta', text: 'Partial. More ' }))
+    await act(async () => fail(new Error('Session not found')))
+    expect(await screen.findByText(/Session not found/)).toBeInTheDocument()
+    expect(queueStops[0]).toHaveBeenCalled()
   })
 
   it('stops on a spoken “stop” and pauses after silence', async () => {

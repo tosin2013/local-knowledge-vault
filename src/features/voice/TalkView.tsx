@@ -23,6 +23,7 @@ import type { Citation, ReviewGrade, ReviewQueueItem } from '../../../electron/t
 import { ProjectSelect } from '../ProjectSelect'
 import { AnswerText } from '../../components/answer/AnswerText'
 import { speakSentences, type Utterance } from './audio'
+import { createStreamingSpeaker, sendChatStreaming } from './streamingReply'
 import { speakableText, splitSentences, parseSpokenCommand } from './speech'
 import { isMultipleChoice, questionSpeech, quizInput, startCard, type QuizCardState } from './talkQuiz'
 import { useMic } from './useMic'
@@ -426,21 +427,66 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
       const chat = window.lkv?.chat
       if (!chat?.send) return
       setBusy('thinking')
+      // Speak while the model is still writing (#414): the reply shows as it
+      // streams and the first finished sentence is spoken right away.
+      const v = settingsRef.current
+      const liveId = nextId.current++
+      let live = false
+      let tracked = false
+      const track = (u: Utterance) => {
+        tracked = true
+        // Interrupting stops the whole reply, including sentences still to come.
+        const w: Utterance = { done: u.done, stop: () => speaker.stop() }
+        utter.current = w
+        speakingRef.current = true
+        setBusy('speaking')
+        void u.done.then(() => {
+          if (utter.current === w) {
+            utter.current = null
+            speakingRef.current = false
+            setBusy((b) => (b === 'speaking' ? 'idle' : b))
+          }
+        })
+      }
+      const showLive = (text: string, citations?: Citation[]) => {
+        const had = live
+        live = true
+        setLines((prev) =>
+          had ? prev.map((l) => (l.id === liveId ? { ...l, text, citations } : l)) : [...prev, { id: liveId, role: 'vault', text, citations }]
+        )
+      }
+      const speaker = createStreamingSpeaker({
+        settings: v.settings,
+        status: v.status,
+        speak: v.enabled && v.settings.spokenReplies,
+        onFallback: (why) => setNotice(`The speech provider didn’t answer (${why}); using this computer’s voice.`),
+        onPreview: (text) => showLive(text),
+        onSpeaking: track,
+      })
+      // Pressing Stop or a new turn before the first sentence silences this reply too.
+      utter.current = { done: Promise.resolve(), stop: () => speaker.stop() }
       try {
         if (!sessionRef.current) {
           const s = await chat.createSession({ title: project ? `Talk: ${project}` : 'Talk it through', ...(project ? { filters: { project } } : {}) })
           sessionRef.current = s.id
         }
-        const res = await chat.send({
-          sessionId: sessionRef.current,
-          text: t,
-          ...(project ? { filters: { project } } : {}),
-          spoken: true,
-        })
-        setBusy('idle')
+        const res = await sendChatStreaming(
+          {
+            sessionId: sessionRef.current,
+            text: t,
+            ...(project ? { filters: { project } } : {}),
+            spoken: true,
+          },
+          speaker
+        )
         if (res.offline) setNotice('No AI model answered, so this reply is search results only. Check Settings → AI providers.')
-        void say(res.assistant.content, parseCitations(res.assistant.citations_json))
+        // The finished, citation-checked reply replaces the streamed preview.
+        showLive(res.assistant.content, parseCitations(res.assistant.citations_json))
+        const u = speaker.finish(res.assistant.content)
+        if (!u) setBusy('idle')
+        else if (!tracked) track(u)
       } catch (e) {
+        speaker.stop()
         setBusy('idle')
         setNotice(e instanceof Error ? e.message : String(e))
       }

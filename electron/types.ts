@@ -199,7 +199,18 @@ export interface ChatSendInput {
   mediaWindows?: Array<{ centerSec: number; windowSec: number }>
   /** Talk it through (#413): the reply is read aloud, so ask for short spoken sentences. */
   spoken?: boolean
+  /**
+   * Streaming (#414): when set, main sends `chat:stream` events tagged with this
+   * id while the model writes, so the reply can be shown and spoken early. The
+   * finished, citation-checked message still comes back as the result.
+   */
+  streamId?: string
 }
+
+/** One streaming event for a chat turn (#414). `reset`: drop what was streamed so far. */
+export type ChatStreamEvent =
+  | { streamId: string; type: 'delta'; text: string }
+  | { streamId: string; type: 'reset' }
 
 export interface ChatSendResult {
   assistant: ChatMessage
