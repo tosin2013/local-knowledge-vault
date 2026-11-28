@@ -122,9 +122,14 @@ export function playWav(bytes: Uint8Array): Utterance {
   }
 }
 
-/** Whether replies should come from the speech provider rather than the OS voices. */
+/**
+ * Whether replies should come from Vault's main process (the speech provider's
+ * voice, or the local Piper voice, #415) rather than the OS voices.
+ */
 export function providerVoiceReady(settings: VoiceSettings, status: VoiceStatus | null): boolean {
-  return settings.output === 'provider' && !!status?.canSpeak
+  const piper = !!status?.piper?.ready
+  if (settings.output === 'piper') return piper
+  return settings.output === 'provider' && (!!status?.canSpeak || piper)
 }
 
 /**

@@ -14,13 +14,18 @@ import {
   Switch,
   Typography,
 } from '@mui/material'
-import type { VoicePullProgress } from '../../../electron/types'
+import type { PiperStatus, VoicePullProgress, VoiceStatus } from '../../../electron/types'
 import { speakText, systemVoiceNames } from './audio'
 import { useVoice } from './useVoice'
 
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
-/** "provider:Zoey" / "system:Samantha" / "provider:" (the model's default voice). */
+/** Megabytes, rounded, for download sizes. */
+function mb(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`
+}
+
+/** "provider:Zoey" / "system:Samantha" / "provider:" (the model's default voice) / "piper:en_US-ljspeech-medium". */
 function voiceKey(output: string, name: string): string {
   return `${output}:${name}`
 }
@@ -58,6 +63,15 @@ export function VoiceSettings() {
   if (!window.lkv?.voice) return null
   const { settings, status } = voice
 
+  const downloadPiper = async (voiceId: string) => {
+    const key = `piper:${voiceId}`
+    setPulls((prev) => ({ ...prev, [key]: { model: key, status: 'starting' } }))
+    const end = await window.lkv.voice.piperDownload(voiceId)
+    setPulls((prev) => ({ ...prev, [key]: end }))
+    // Saving the voice also refreshes the status, so the new voice shows as ready.
+    if (!end.error) await voice.update({ piperVoice: voiceId })
+  }
+
   const download = async (model: string) => {
     setPulls((prev) => ({ ...prev, [model]: { model, status: 'starting' } }))
     const end = await window.lkv.voice.pull(model)
@@ -68,18 +82,25 @@ export function VoiceSettings() {
   const test = async () => {
     setTesting(true)
     setNotice(null)
-    await speakText(TEST_LINE, settings, status, (why) => setNotice(`Ollama’s voice didn’t answer (${why}), so this is your computer’s voice.`)).done
+    await speakText(TEST_LINE, settings, status, (why) => setNotice(`That voice didn’t answer (${why}), so this is your computer’s voice.`)).done
     setTesting(false)
   }
 
+  const piper: PiperStatus | undefined = status?.piper
+  const piperVoices = (piper?.voices ?? []).filter((v) => v.installed && piper?.engineInstalled)
   const providerVoices = status?.canSpeak ? status.voices : []
   const options: { key: string; label: string }[] = [
     ...(status?.canSpeak ? [{ key: voiceKey('provider', ''), label: `${status.providerLabel} · default voice` }] : []),
     ...providerVoices.map((v) => ({ key: voiceKey('provider', v), label: `${status!.providerLabel} · ${v}` })),
+    ...piperVoices.map((v) => ({ key: voiceKey('piper', v.id), label: `Piper · ${v.label}` })),
     { key: voiceKey('system', ''), label: 'This computer · default voice' },
     ...systemVoices.map((v) => ({ key: voiceKey('system', v), label: `This computer · ${v}` })),
   ]
-  let current = voiceKey(status?.canSpeak ? settings.output : 'system', settings.output === 'system' || status?.canSpeak ? settings.voice : '')
+  // What actually speaks: phonon when it can, else Piper when it's downloaded (#415), else the system voices.
+  const piperSpeaks = !!piper?.ready && (settings.output === 'piper' || (settings.output === 'provider' && !status?.canSpeak))
+  let current = piperSpeaks
+    ? voiceKey('piper', piper!.voice)
+    : voiceKey(status?.canSpeak ? settings.output : 'system', settings.output === 'system' || status?.canSpeak ? settings.voice : '')
   if (!options.some((o) => o.key === current)) {
     // A saved voice the list doesn't offer (yet): keep it visible rather than silently swap it.
     options.push({ key: current, label: `${current.startsWith('provider') ? status?.providerLabel ?? 'Provider' : 'This computer'} · ${settings.voice || 'default voice'}` })
@@ -116,6 +137,77 @@ export function VoiceSettings() {
       </Box>
     )
   }
+
+  /** Piper (#415): an optional local voice, downloaded only when asked. */
+  const piperSection = (p: PiperStatus, s: VoiceStatus) => (
+    <Box sx={{ mt: 1.5 }} data-testid="piper-voice">
+      <Typography variant="body2">Local voice (Piper, optional)</Typography>
+      <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+        A natural voice that runs on this computer, used when {s.providerLabel} can’t speak.
+        Nothing downloads until you press the button.
+      </Typography>
+      {!p.supported ? (
+        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+          {p.note}
+        </Typography>
+      ) : (
+        <>
+          {p.voices.map((v) => {
+            const key = `piper:${v.id}`
+            const pull = pulls[key]
+            const busy = !!pull && !pull.done
+            const pct = pull?.total ? Math.round(((pull.completed ?? 0) / pull.total) * 100) : null
+            const have = v.installed && p.engineInstalled
+            const size = v.sizeBytes + (p.engineInstalled ? 0 : p.engineBytes)
+            return (
+              <Box key={v.id} sx={{ mt: 0.75 }}>
+                <Typography variant="body2">
+                  {v.label}
+                  {have ? (p.voice === v.id ? ' · in use' : ' · downloaded') : ''}
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+                  Voice license: {v.license}
+                </Typography>
+                {!have && (
+                  <Button size="small" variant="outlined" sx={{ mt: 0.5 }} disabled={busy} onClick={() => void downloadPiper(v.id)}>
+                    {busy ? 'Downloading…' : `Download${p.engineInstalled ? '' : ' Piper and'} this voice (${mb(size)})`}
+                  </Button>
+                )}
+                {have && p.voice !== v.id && (
+                  <Button size="small" sx={{ mt: 0.5 }} onClick={() => void voice.update({ piperVoice: v.id })}>
+                    Use this voice
+                  </Button>
+                )}
+                {busy && (
+                  <LinearProgress
+                    sx={{ mt: 0.5, maxWidth: 360 }}
+                    variant={pct == null ? 'indeterminate' : 'determinate'}
+                    value={pct ?? 0}
+                    aria-label={`Downloading ${v.label}`}
+                  />
+                )}
+                {busy && (
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+                    {pull!.status}
+                    {pct != null ? ` · ${pct}%` : ''}
+                  </Typography>
+                )}
+                {pull?.error && (
+                  <Typography variant="caption" color="error" sx={{ display: 'block' }}>
+                    {pull.error}
+                  </Typography>
+                )}
+              </Box>
+            )
+          })}
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.75 }}>
+            {p.engineLicense}
+            {s.snap ? ' In the snap, Piper is kept in the snap’s own folder.' : ''}
+          </Typography>
+        </>
+      )}
+    </Box>
+  )
 
   return (
     <Box sx={{ mt: 2 }} data-testid="voice-settings">
@@ -168,7 +260,9 @@ export function VoiceSettings() {
                 onChange={(e) => {
                   const v = String(e.target.value)
                   const i = v.indexOf(':')
-                  void voice.update({ output: v.slice(0, i) as 'provider' | 'system', voice: v.slice(i + 1) })
+                  const output = v.slice(0, i) as 'provider' | 'piper' | 'system'
+                  if (output === 'piper') void voice.update({ output, piperVoice: v.slice(i + 1) })
+                  else void voice.update({ output, voice: v.slice(i + 1) })
                 }}
               >
                 {options.map((o) => (
@@ -196,7 +290,7 @@ export function VoiceSettings() {
               )}
               {status.ollama && status.reachable && !status.canTranscribe && pullRow(status.sttModel)}
               <Typography variant="body2" sx={{ mt: 1 }}>
-                Spoken replies ({status.canSpeak ? status.ttsModel : 'this computer’s voices'}): ready
+                Spoken replies ({piperSpeaks ? 'Piper' : status.canSpeak ? status.ttsModel : 'this computer’s voices'}): ready
               </Typography>
               {status.ttsHint && (
                 <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
@@ -204,6 +298,7 @@ export function VoiceSettings() {
                 </Typography>
               )}
               {status.ollama && status.reachable && !status.canSpeak && pullRow(status.ttsModel)}
+              {piper && piperSection(piper, status)}
               {status.snap && (
                 <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
                   Installed as a snap: to use the microphone, run sudo snap connect local-knowledge-vault:audio-record once.
