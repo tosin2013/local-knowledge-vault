@@ -6,6 +6,8 @@
  *   teachCheck   grade the learner's answer to a check: hint first, then what
  *                was right, the misconception, a re-explanation and a follow-up
  *   teachMissed  the notes behind missed concepts → Study cards due now
+ *   explainBack  "Explain it back" (#416): the learner explains a note in their
+ *                own words; Vault says what they covered, missed and got wrong
  *
  * Grounding follows the app's rules (generate.ts): only the notes' passages,
  * citations validated against those notes, no outside facts. Examples come from
@@ -19,6 +21,8 @@ import { llmGenerate } from './llm'
 import { buildCloze, normalizeForMatch } from './study-session'
 import type {
   Citation,
+  ExplainBackFeedback,
+  ExplainBackInput,
   Item,
   TeachCheckInput,
   TeachConcept,
@@ -372,4 +376,104 @@ export function teachMissed(itemIds: string[]): TeachMissedResult {
     out.cards += cards.length
   }
   return out
+}
+
+/* ---- Explain it back (#416) ---- */
+
+const EXPLAIN_CHARS = 3000
+const MAX_POINTS = 5
+
+/** What Vault asks: "Explain X in your own words." Pure. */
+export function explainPrompt(title: string): string {
+  const t = (title ?? '').trim()
+  return `Explain ${t ? `“${t}”` : 'this'} in your own words. I’ll tell you what you covered, what’s missing and anything that’s off.`
+}
+
+/** The note's key points for the no-model check: its sentences with some substance. Pure. */
+export function keyPoints(body: string, max = 6): string[] {
+  const text = (body ?? '').replace(/^#+\s.*$/gm, ' ').replace(/\s+/g, ' ').trim()
+  const sentences = text.match(/[^.!?]+[.!?]*/g) ?? []
+  return sentences
+    .map((x) => x.trim())
+    .filter((x) => new Set(contentWordsOf(x)).size >= 3)
+    .slice(0, max)
+}
+
+/** Which key points the explanation mentions (half or more of their words). Pure. */
+export function coverageOf(attempt: string, points: string[]): { covered: string[]; missing: string[] } {
+  const got = new Set(contentWordsOf(attempt))
+  const covered: string[] = []
+  const missing: string[] = []
+  for (const p of points) {
+    const want = [...new Set(contentWordsOf(p))]
+    ;(want.filter((w) => got.has(w)).length / want.length >= 0.5 ? covered : missing).push(p)
+  }
+  return { covered, missing }
+}
+
+const noIds = (text: string) => text.replace(/\s*\[itm_[^\]]*\]/g, '').trim()
+const listOf = (items: string[]) => items.map((x) => x.replace(/[.\s]+$/, '')).join('; ')
+
+/** What Vault says about an explanation: covered, then what's off, then what's missing. Pure. */
+export function composeExplainBack(parts: Pick<ExplainBackFeedback, 'covered' | 'missing' | 'wrong'>): string {
+  const segs = [
+    parts.covered.length ? `You covered: ${listOf(parts.covered)}.` : 'You didn’t cover the main points of your note yet.',
+    parts.wrong.length ? `One thing to fix: ${listOf(parts.wrong)}.` : '',
+    parts.missing.length ? `You left out: ${listOf(parts.missing)}.` : parts.covered.length ? 'Nothing important is missing.' : '',
+  ]
+  return segs.filter(Boolean).join(' ')
+}
+
+/**
+ * Grade an explanation against the one note it is about (grounding: only that
+ * note's text, citations checked against it). Without a model, Vault checks
+ * which of the note's sentences the explanation mentions; it can't judge what
+ * is wrong, and says so.
+ */
+export async function explainBack(input: ExplainBackInput, deps: TeachDeps = {}): Promise<ExplainBackFeedback> {
+  const note = input?.itemId ? getItem(input.itemId) : null
+  const body = (note?.body ?? '').trim()
+  if (!note || !body) return { covered: [], missing: [], wrong: [], say: NOT_IN_NOTES, citations: [], notFound: true }
+  const citations: Citation[] = [{ id: note.id, title: note.title, project: note.project }]
+  const attempt = (input.attempt ?? '').trim()
+  if (!attempt) {
+    return { covered: [], missing: [], wrong: [], say: 'I didn’t catch an explanation. Try again in your own words.', citations, retry: true }
+  }
+  const fallback = (offline: boolean): ExplainBackFeedback => {
+    const parts = { ...coverageOf(attempt, keyPoints(body)), wrong: [] }
+    return {
+      ...parts,
+      say: composeExplainBack(parts),
+      citations,
+      notice: `${offline ? 'No AI model answered' : 'The model’s feedback didn’t check out against your note'}, so Vault only checked which parts of your note you mentioned. It can’t tell whether anything you said is wrong.`,
+      ...(offline ? { offline } : {}),
+    }
+  }
+  const focus = (input.focus ?? '').trim()
+  const prompt = `[Passage 1] id=${note.id}
+title: ${note.title}
+${body.slice(0, EXPLAIN_CHARS)}
+${focus ? `\nFocus on: ${focus}\n` : ''}
+The learner was asked to explain “${note.title}” in their own words. Their explanation:
+${attempt}
+
+Compare the explanation with the passage only. Return ONLY a JSON object:
+{"covered":["a key point from the passage the learner explained, citing [${note.id}]"],"missing":["a key point from the passage the learner left out, citing [${note.id}]"],"wrong":["something the learner said that the passage contradicts, then what the passage says, citing [${note.id}]"]}
+Use at most ${MAX_POINTS} short items per list. Use [] for an empty list. Do not judge anything the passage doesn't cover.`
+  const gen = await (deps.generate ?? defaultGenerate)({ system: TEACH_RULES, prompt })
+  if (!gen.ok) return fallback(true)
+  const parsed = parseJsonReply(gen.text)
+  const v = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
+  const allowed = new Set([note.id])
+  const points = (k: string): string[] | null => {
+    const raw = v?.[k]
+    if (!Array.isArray(raw)) return null
+    return raw.map((x) => noIds(keepAllowedCitations(str(x), allowed))).filter(Boolean).slice(0, MAX_POINTS)
+  }
+  const covered = points('covered')
+  const missing = points('missing')
+  const wrong = points('wrong') ?? []
+  if (!covered || !missing || !(covered.length + missing.length + wrong.length)) return fallback(false)
+  const parts = { covered, missing, wrong }
+  return { ...parts, say: composeExplainBack(parts), citations }
 }

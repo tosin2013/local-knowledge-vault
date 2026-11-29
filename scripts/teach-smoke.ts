@@ -120,6 +120,58 @@ async function main(): Promise<void> {
   assert(again.madeDue === 1 && again.enrolled === 0 && Number(dueNow.c) === again.cards, 'an enrolled note’s cards are made due now')
   assert(t.teachMissed(undefined as never).cards === 0, 'no ids → nothing')
 
+  console.log('\nExplain it back (#416)')
+  assert(t.explainPrompt('Photosynthesis') === 'Explain “Photosynthesis” in your own words. I’ll tell you what you covered, what’s missing and anything that’s off.' && /^Explain this in your own words/.test(t.explainPrompt(undefined as never)), 'asks to explain the note in your own words')
+  const pts = t.keyPoints(BODY)
+  assert(pts.length === 5 && pts[0].startsWith('The light reactions happen') && !pts.some((x) => /Too short|Light reactions$/.test(x)), 'key points are the note’s substantial sentences, not headings')
+  assert(t.keyPoints(BODY, 2).length === 2 && t.keyPoints(undefined as never).length === 0, 'key points can be capped and cope with no text')
+  const cov = t.coverageOf('The light reactions happen in the thylakoid membranes', pts)
+  assert(cov.covered.length === 1 && cov.missing.length === 4, 'coverage: mentioned points are covered, the rest missing')
+  assert(t.composeExplainBack({ covered: ['A.'], missing: [], wrong: [] }) === 'You covered: A. Nothing important is missing.', 'all covered')
+  assert(t.composeExplainBack({ covered: [], missing: ['B'], wrong: ['C'] }) === 'You didn’t cover the main points of your note yet. One thing to fix: C. You left out: B.', 'nothing covered, something wrong and missing')
+  assert(t.composeExplainBack({ covered: [], missing: [], wrong: [] }) === 'You didn’t cover the main points of your note yet.', 'nothing at all')
+  const explainWith = (attempt: string, reply: string | null, focus?: string) =>
+    t.explainBack({ itemId: note.id, attempt, ...(focus ? { focus } : {}) }, {
+      generate: async (inp) => {
+        prompts.push(inp.prompt)
+        return reply == null ? { ok: false, error: 'offline' } : { ok: true, text: reply }
+      },
+    })
+  const prompts: string[] = []
+  const graded = await explainWith(
+    'Light reactions make sugar in the stroma.',
+    JSON.stringify({
+      covered: [`The light reactions make energy carriers [${note.id}]`, '  '],
+      missing: [`The Calvin cycle fixes carbon dioxide [${note.id}] [itm_fake]`],
+      wrong: [`You said the light reactions happen in the stroma; your note says the thylakoid membranes [${note.id}]`],
+    }),
+    'Where do the light reactions happen?'
+  )
+  assert(graded.covered[0] === 'The light reactions make energy carriers' && graded.covered.length === 1, 'covered points, citation ids hidden, blanks dropped')
+  assert(graded.missing[0] === 'The Calvin cycle fixes carbon dioxide' && /thylakoid membranes$/.test(graded.wrong[0]), 'missing and wrong points from the model')
+  assert(/^You covered: The light reactions make energy carriers\. One thing to fix: You said .*\. You left out: The Calvin cycle fixes carbon dioxide\.$/.test(graded.say), 'says covered, then what to fix, then what’s missing')
+  assert(graded.citations.length === 1 && graded.citations[0].id === note.id && !graded.offline && !graded.notice, 'cites only the note it was given')
+  assert(prompts[0].includes(`id=${note.id}`) && prompts[0].includes('Focus on: Where do the light reactions happen?') && prompts[0].includes('Light reactions make sugar in the stroma.') && !prompts[0].includes(other.id), 'the prompt holds only that note, the focus and the explanation')
+  const noWrong = await explainWith('x y z', JSON.stringify({ covered: [], missing: ['Everything [itm_fake]'] }))
+  assert(noWrong.wrong.length === 0 && noWrong.missing[0] === 'Everything' && !prompts[1].includes('Focus on'), 'a reply without “wrong” is fine; no focus line without a focus')
+  const offline = await explainWith('The light reactions happen in the thylakoid membranes', null)
+  assert(offline.offline === true && offline.covered.length === 1 && offline.missing.length === 4 && offline.wrong.length === 0 && /^No AI model answered/.test(offline.notice ?? ''), 'no model → coverage of the note’s sentences, and says it can’t judge wrong')
+  const junkReply = await explainWith('The light reactions happen in the thylakoid membranes', 'Great job!')
+  assert(!junkReply.offline && /^The model’s feedback didn’t check out/.test(junkReply.notice ?? '') && junkReply.covered.length === 1, 'an unusable reply falls back to coverage')
+  const emptyLists = await explainWith('anything', JSON.stringify({ covered: [], missing: [], wrong: [] }))
+  assert(/didn’t check out/.test(emptyLists.notice ?? ''), 'empty lists fall back too')
+  const badShape = await explainWith('anything', JSON.stringify({ covered: 'yes', missing: [] }))
+  assert(/didn’t check out/.test(badShape.notice ?? ''), 'lists that aren’t lists fall back')
+  const blank = await t.explainBack({ itemId: note.id, attempt: '  ' })
+  assert(blank.retry === true && /Try again/.test(blank.say) && blank.citations[0].id === note.id, 'an empty explanation asks to try again')
+  assert((await t.explainBack({ itemId: note.id } as never)).retry === true, 'no explanation at all asks to try again')
+  const realModel = await t.explainBack({ itemId: note.id, attempt: 'The light reactions happen in the thylakoid membranes' })
+  assert(realModel.offline === true && realModel.covered.length === 1, 'with no model running, the default path checks coverage')
+  const goneNote = await t.explainBack({ itemId: 'itm_gone', attempt: 'x' })
+  const emptyNote = db.listItems({ project: 'Empty' })[0]
+  assert(goneNote.notFound === true && goneNote.say === t.NOT_IN_NOTES && (await t.explainBack({ itemId: emptyNote.id, attempt: 'x' })).notFound === true, 'a missing or empty note → I couldn’t find that in your notes')
+  assert((await t.explainBack(undefined as never)).notFound === true, 'no input is handled')
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) process.exit(1)
 }
