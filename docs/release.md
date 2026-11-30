@@ -59,7 +59,8 @@ release goes out as a release candidate first:
    so no installed copy of Vault is told about it.
 3. Install the RC on each OS and work through the checklist below. Record the results on the
    release's tracking issue. A failure means a fix PR, then `-rc.2`.
-4. When all three OSes pass, set `npm version X.Y.Z` in a PR, merge, tag `vX.Y.Z` and push it.
+4. When all three OSes pass (or the owner records an exception on the tracking issue, and the release
+   notes say which OS wasn't tested by hand), set `npm version X.Y.Z` in a PR, merge, tag `vX.Y.Z` and push it.
 
 Notes:
 - An RC install's update check offers the final `X.Y.Z` once it is published (#396). It never
@@ -85,6 +86,11 @@ Linux/macOS, or a new Windows user), and a window of about 1280×800.
 - [ ] The notes list shows several notes; Settings → All providers: "Model" doesn't overlap "Auto-pick"
 - [ ] Settings → Updates → Check now says "You're up to date (Vault X.Y.Z-rc.N)": right version, no update offered
 - [ ] Quit and relaunch: notes and the Media chat session are still there
+- [ ] Voice on (Settings → AI providers → Voice): the OS asks for the microphone and **Start talking** hears you (snap: connect `audio-record` first)
+- [ ] Talk it through (Study) and the Ask **Talk it through** button: a long reply then a 10 s wait keeps listening; a 1.5 s pause mid-sentence doesn't end your turn; talking over Vault stops it
+- [ ] "Explain it back" works after a reply that cited a note
+- [ ] Piper (Linux and Windows): **Download**, then **Test voice** speaks
+- [ ] macOS: first launch after the keychain prompt shows the window (#439). Try **Allow** once and **Deny** once
 
 ## Artifacts
 
