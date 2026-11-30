@@ -12,7 +12,11 @@ export interface ListenOptions {
   detector?: TurnDetectorOptions
 }
 
-export type ListenResult = { text: string } | { error: string } | { timeout: true } | { cancelled: true }
+/** `retry`: speech-to-text failed, so listening again may work; a microphone error won't fix itself (#437). */
+export type ListenResult = { text: string } | { error: string; retry?: boolean } | { timeout: true } | { cancelled: true }
+
+/** Hands-free audio kept from before the detector is sure someone is speaking, so first words aren't cut off. */
+const LEAD_IN_MS = 1500
 
 /**
  * The microphone for voice study (#413): one turn at a time, transcribed by the
@@ -71,6 +75,7 @@ export function useMic() {
       capture.current = await startMic((lvl, now) => {
         setLevel(lvl)
         const st = detector.step(lvl, now)
+        if (opts.handsFree && st === 'waiting') capture.current?.keepLast(LEAD_IN_MS)
         if (st !== 'waiting' && !spoke) {
           spoke = true
           opts.onSpeechStart?.()
@@ -105,14 +110,14 @@ export function useMic() {
       setPhase('idle')
       if (!res.ok) {
         setError(res.error)
-        return { error: res.error }
+        return { error: res.error, retry: true }
       }
       return { text: res.text }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       setError(msg)
       setPhase('idle')
-      return { error: msg }
+      return { error: msg, retry: true }
     }
   }, [])
 

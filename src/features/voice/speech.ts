@@ -132,6 +132,8 @@ export interface TurnDetectorOptions {
   minSpeechMs?: number
   /** Give up when nobody speaks for this long. */
   maxWaitMs?: number
+  /** While true, the wait for speech hasn't started yet (Vault is still talking, #437). */
+  holdWait?: () => boolean
   /** Hard cap on one turn. */
   maxTurnMs?: number
 }
@@ -160,6 +162,7 @@ export function createTurnDetector(opts: TurnDetectorOptions = {}) {
       if (started == null) started = now
       const voiced = level >= level0()
       if (state === 'waiting') {
+        if (opts.holdWait?.()) started = now
         if (voiced) {
           if (speechStart == null) speechStart = now
           lastVoice = now

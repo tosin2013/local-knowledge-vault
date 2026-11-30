@@ -5,7 +5,7 @@ import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, ma
 
 // The microphone and speakers are faked: each startMic() hands the test a
 // capture it can drive (levels for turn detection) and finish.
-const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }> = []
+const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; keepLast: ReturnType<typeof vi.fn> }> = []
 let micError: unknown = null
 const spoken: string[] = []
 /** Sentences handed to a speech queue as they arrive (#414). */
@@ -21,7 +21,7 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
     ...real,
     startMic: vi.fn(async (onLevel?: (l: number, now: number) => void) => {
       if (micError) throw micError
-      const m = { onLevel, stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn() }
+      const m = { onLevel, stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn(), keepLast: vi.fn() }
       mics.push(m)
       return m
     }),
@@ -70,7 +70,7 @@ async function speakTurn() {
   await act(async () => {
     m.onLevel?.(0.3, 0)
     m.onLevel?.(0.3, 400)
-    m.onLevel?.(0, 2000)
+    m.onLevel?.(0, 2500)
   })
 }
 
@@ -544,6 +544,42 @@ describe('Talk it through (#413)', () => {
       m.onLevel?.(0, 31000)
     })
     expect(await screen.findByText(/Paused: I didn’t hear anything/)).toBeInTheDocument()
+  })
+
+  it('hands-free waits for a streamed reply to finish before the 30 s wait starts (#437)', async () => {
+    const lkv = voiceOn()
+    const { createSpeechQueue } = await import('../../src/features/voice/audio')
+    let finish: () => void = () => undefined
+    const done = new Promise<void>((r) => (finish = r))
+    vi.mocked(createSpeechQueue).mockImplementationOnce(() => ({ done, push: vi.fn(), end: vi.fn(), stop: vi.fn() }))
+    lkv.chat.onStream.mockImplementation(() => () => undefined)
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    const startBtn = await screen.findByRole('button', { name: 'Start talking' })
+    await waitFor(() => expect(startBtn).toBeEnabled())
+    await act(async () => fireEvent.click(startBtn))
+    await waitFor(() => expect(mics).toHaveLength(1))
+    await speakTurn()
+    await waitFor(() => expect(mics).toHaveLength(2))
+    await act(async () => {
+      mics[1].onLevel?.(0, 0)
+      mics[1].onLevel?.(0, 45000)
+    })
+    expect(screen.queryByText(/Paused/)).not.toBeInTheDocument()
+    await act(async () => finish())
+    await act(async () => mics[1].onLevel?.(0, 75000))
+    expect(await screen.findByText(/Paused: .*Press Start talking to carry on/)).toBeInTheDocument()
+  })
+
+  it('push-to-talk keeps the whole recording (#437)', async () => {
+    voiceOn()
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Hands-free' }))
+    const btn = await screen.findByRole('button', { name: 'Hold to talk' })
+    await waitFor(() => expect(btn).toBeEnabled())
+    await act(async () => fireEvent.pointerDown(btn))
+    await act(async () => mics[0].onLevel?.(0, 0))
+    expect(mics[0].keepLast).not.toHaveBeenCalled()
+    await act(async () => fireEvent.pointerUp(btn))
   })
 
   it('push-to-talk sends the transcript as a turn', async () => {

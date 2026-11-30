@@ -13,7 +13,7 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
   }
   return {
     ...real,
-    startMic: vi.fn(async () => ({ stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn() })),
+    startMic: vi.fn(async () => ({ stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn(), keepLast: vi.fn() })),
     speakText: vi.fn((text: string) => utter(text)),
     speakSentences: vi.fn((s: string[]) => utter(s.join(' '))),
   }

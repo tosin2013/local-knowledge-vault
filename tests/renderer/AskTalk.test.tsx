@@ -10,7 +10,7 @@ import { makeLlmStatus } from './lkv'
 
 // The microphone and speakers are faked: each startMic() hands the test a
 // capture it can drive (levels for turn detection) and finish.
-const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }> = []
+const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; keepLast: ReturnType<typeof vi.fn> }> = []
 let micError: unknown = null
 const spoken: string[] = []
 let fallbackWhy: string | null = null
@@ -28,7 +28,7 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
     ...real,
     startMic: vi.fn(async (onLevel?: (l: number, now: number) => void) => {
       if (micError) throw micError
-      const m = { onLevel, stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn() }
+      const m = { onLevel, stop: vi.fn().mockResolvedValue(new Uint8Array([82, 73, 70, 70])), cancel: vi.fn(), keepLast: vi.fn() }
       mics.push(m)
       return m
     }),
@@ -52,7 +52,7 @@ async function speakTurn() {
   await act(async () => {
     m.onLevel?.(0.3, 0)
     m.onLevel?.(0.3, 400)
-    m.onLevel?.(0, 2000)
+    m.onLevel?.(0, 2500)
   })
 }
 
@@ -304,12 +304,102 @@ describe('Ask Talk (#426)', () => {
     expect(await screen.findByText('boom')).toBeInTheDocument()
   })
 
+  describe('hands-free keeps going (#437)', () => {
+    async function begin(overrides: Partial<ChatViewProps> = {}) {
+      render(<ChatView {...makeProps(overrides)} />)
+      expect(await screen.findByTestId('mic-button')).toBeInTheDocument()
+      await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Talk it through' })))
+      await waitFor(() => expect(mics).toHaveLength(1))
+    }
+
+    it('waits for a long reply to finish before the 30 s wait starts', async () => {
+      voiceOn()
+      let resolve: () => void = () => undefined
+      const done = new Promise<void>((r) => (resolve = r))
+      speakUtterance = { done, stop: vi.fn(), resolve }
+      await begin()
+      await speakTurn()
+      await waitFor(() => expect(mics).toHaveLength(2))
+      await act(async () => {
+        mics[1].onLevel?.(0, 0)
+        mics[1].onLevel?.(0, 45000)
+      })
+      expect(screen.queryByText(/Paused/)).not.toBeInTheDocument()
+      await act(async () => resolve())
+      await act(async () => mics[1].onLevel?.(0, 74000))
+      expect(screen.queryByText(/Paused/)).not.toBeInTheDocument()
+      await act(async () => mics[1].onLevel?.(0, 75000))
+      expect(await screen.findByText(/Paused: I didn’t hear anything/)).toBeInTheDocument()
+    })
+
+    it('a pause under two seconds does not end the turn', async () => {
+      const lkv = voiceOn()
+      await begin()
+      await act(async () => {
+        mics[0].onLevel?.(0.3, 0)
+        mics[0].onLevel?.(0.3, 400)
+        mics[0].onLevel?.(0, 2300)
+      })
+      expect(lkv.voice.transcribe).not.toHaveBeenCalled()
+      await act(async () => mics[0].onLevel?.(0, 2400))
+      await waitFor(() => expect(lkv.voice.transcribe).toHaveBeenCalledTimes(1))
+    })
+
+    it('shows a transcription error, listens again, and clears it once it hears the learner', async () => {
+      const lkv = voiceOn()
+      lkv.voice.transcribe.mockResolvedValueOnce({ ok: false, error: 'model loading' }).mockResolvedValue({ ok: true, text: 'What is ATP?' })
+      const onSpokenTurn = vi.fn().mockResolvedValue({ ok: true, content: 'Energy.', citationsJson: null, offline: false })
+      await begin({ onSpokenTurn })
+      await speakTurn()
+      expect(await screen.findByText(/model loading.*still listening/)).toBeInTheDocument()
+      await waitFor(() => expect(mics).toHaveLength(2))
+      await speakTurn()
+      await waitFor(() => expect(onSpokenTurn).toHaveBeenCalledWith('What is ATP?'))
+      await waitFor(() => expect(screen.queryByText(/still listening/)).not.toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'End conversation' })).toBeInTheDocument()
+    })
+
+    it('stops after three transcription errors in a row; a success starts the count again', async () => {
+      const lkv = voiceOn()
+      const bad = { ok: false as const, error: 'down' }
+      lkv.voice.transcribe
+        .mockResolvedValueOnce(bad)
+        .mockRejectedValueOnce(new Error('down'))
+        .mockResolvedValueOnce({ ok: true, text: 'Hi' })
+        .mockResolvedValue(bad)
+      await begin()
+      for (let i = 1; i <= 5; i++) {
+        await speakTurn()
+        await waitFor(() => expect(mics).toHaveLength(i + 1))
+      }
+      expect(screen.queryByText(/Stopped:/)).not.toBeInTheDocument()
+      await speakTurn()
+      expect(await screen.findByText(/Stopped: .*3 times in a row \(down\)\. Press Talk to carry on/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Talk it through' })).toBeInTheDocument()
+      expect(mics).toHaveLength(6)
+    })
+
+    it('keeps only a short lead-in until the learner speaks, then keeps everything', async () => {
+      voiceOn()
+      await begin()
+      await act(async () => mics[0].onLevel?.(0, 0))
+      expect(mics[0].keepLast).toHaveBeenCalledWith(1500)
+      await act(async () => mics[0].onLevel?.(0.3, 100))
+      await act(async () => mics[0].onLevel?.(0.3, 400))
+      const calls = mics[0].keepLast.mock.calls.length
+      await act(async () => mics[0].onLevel?.(0, 900))
+      expect(mics[0].keepLast).toHaveBeenCalledTimes(calls)
+    })
+  })
+
   it('stops the loop when the microphone errors', async () => {
     voiceOn()
     micError = { name: 'NotFoundError' }
     render(<ChatView {...makeProps()} />)
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Talk it through' })))
     expect(await screen.findByText(/No microphone was found/)).toBeInTheDocument()
+    // Not retried (#437): one attempt, and no speech-to-text failure notice.
+    expect(screen.queryByText(/Stopped:|still listening/)).not.toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Talk it through' })).toBeInTheDocument()
   })
 

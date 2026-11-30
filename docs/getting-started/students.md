@@ -102,7 +102,7 @@ currently runs `phonon` on Apple Silicon Macs) and your computer's built-in voic
 one under **Voice** and click **Test voice**.
 
 - **Study → Talk it through:** click **Start talking** and talk about your notes. Ask Vault to
-  explain something, then answer its check questions. A pause ends your turn, and you can talk over
+  explain something, then answer its check questions. A two-second pause ends your turn, and you can talk over
   Vault or click **Interrupt** to cut it off. Turn off **Hands-free** to hold a button while you
   talk instead. Each reply cites your notes on screen, and when your notes don't cover something,
   Vault says so. Say **quiz me** to get Study cards: answer from memory, say **hint** if you're

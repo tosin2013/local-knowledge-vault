@@ -75,6 +75,16 @@ describe('voice speech helpers (#413)', () => {
     expect(long.step(0.4, 1500)).toBe('done')
   })
 
+  it('starts the wait only once the hold ends (#437)', () => {
+    let speaking = true
+    const d = createTurnDetector({ maxWaitMs: 1000, holdWait: () => speaking })
+    d.step(0, 0)
+    expect(d.step(0, 60000)).toBe('waiting')
+    speaking = false
+    expect(d.step(0, 60900)).toBe('waiting')
+    expect(d.step(0, 61000)).toBe('timeout')
+  })
+
   it('understands spoken grades', () => {
     expect(parseSpokenGrade('I missed it')).toBe('again')
     expect(parseSpokenGrade('partly')).toBe('hard')

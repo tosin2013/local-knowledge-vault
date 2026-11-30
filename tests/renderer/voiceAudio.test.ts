@@ -222,6 +222,14 @@ describe('voice audio (#413)', () => {
     node!.onaudioprocess!(frame(1)) // after stop: ignored
     expect(levels).toHaveLength(2)
 
+    // Only the lead-in before speech is kept (#437): 100 ms frames, last 200 ms.
+    const trimmed = await startMic()
+    for (const v of [0.1, 0.2, 0.3, 0.4, 0.5]) node!.onaudioprocess!(frame(v))
+    trimmed.keepLast(200)
+    const tail = await trimmed.stop()
+    expect(tail!.byteLength).toBe(44 + 3200 * 2)
+    expect(new DataView(tail!.buffer).getInt16(44, true) / 0x7fff).toBeCloseTo(0.4, 2)
+
     const empty = await startMic()
     expect(await empty.stop()).toBeNull()
     const cancelled = await startMic()

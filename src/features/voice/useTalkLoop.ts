@@ -6,12 +6,16 @@ import { useVoice } from './useVoice'
 
 export type TalkBusy = 'idle' | 'thinking' | 'speaking'
 
-const DEFAULT_PAUSED_NOTICE =
-  'Paused: I didn’t hear anything for a while. Press Start talking to carry on.'
+/** How long to wait for the learner once Vault has finished speaking. */
+const WAIT_MS = 30000
+/** A pause this long ends the learner's turn; long enough to think mid-sentence (#437). */
+const TURN_PAUSE_MS = 2000
+/** Speech-to-text failures in a row before the conversation stops. */
+const MAX_FAILURES = 3
 
 export interface UseTalkLoopOptions {
-  /** Shown when the mic hears nothing for a while and the loop pauses. */
-  pausedNotice?: string
+  /** The button that starts the conversation, named when it pauses. */
+  startLabel?: string
 }
 
 /**
@@ -43,7 +47,7 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
   const onTurnRef = useRef<(text: string) => Promise<void>>(async () => undefined)
   const settingsRef = useRef(voice)
   settingsRef.current = voice
-  const pausedNotice = opts.pausedNotice ?? DEFAULT_PAUSED_NOTICE
+  const carryOn = `Press ${opts.startLabel ?? 'Start talking'} to carry on.`
 
   const stopSpeaking = useCallback(() => {
     utter.current?.stop()
@@ -96,6 +100,8 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
   }, [])
 
   const loop = useCallback(async () => {
+    let failures = 0
+    let failureNotice: string | null = null
     while (runningRef.current) {
       const r = await mic.listen({
         handsFree: true,
@@ -104,19 +110,42 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
         },
         // Vault's own voice shouldn't count as the learner talking; echo
         // cancellation helps, and a higher bar while it speaks does the rest.
-        detector: { threshold: () => (speakingRef.current ? 0.08 : 0.02), maxWaitMs: 30000 },
+        detector: {
+          threshold: () => (speakingRef.current ? 0.08 : 0.02),
+          silenceMs: TURN_PAUSE_MS,
+          maxWaitMs: WAIT_MS,
+          // The learner's time to answer starts when Vault stops talking (#437).
+          holdWait: () => speakingRef.current,
+        },
       })
       if (!runningRef.current || 'cancelled' in r) break
       if ('timeout' in r) {
-        setNotice(pausedNotice)
+        setNotice(`Paused: I didn’t hear anything for a while. ${carryOn}`)
         break
       }
-      if ('error' in r) break
+      if ('error' in r) {
+        // A microphone error won't fix itself; the mic shows why.
+        if (!r.retry) break
+        failures++
+        if (failures >= MAX_FAILURES) {
+          setNotice(`Stopped: I couldn’t write down what you said ${MAX_FAILURES} times in a row (${r.error}). ${carryOn}`)
+          break
+        }
+        failureNotice = `I couldn’t write down what you said (${r.error}). I’m still listening, so please say it again.`
+        setNotice(failureNotice)
+        continue
+      }
+      failures = 0
+      if (failureNotice) {
+        const old = failureNotice
+        failureNotice = null
+        setNotice((n) => (n === old ? null : n))
+      }
       await onTurnRef.current(r.text)
     }
     runningRef.current = false
     setRunning(false)
-  }, [mic, stopSpeaking, pausedNotice])
+  }, [mic, stopSpeaking, carryOn])
 
   const start = useCallback(() => {
     setNotice(null)

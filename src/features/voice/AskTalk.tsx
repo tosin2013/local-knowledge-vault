@@ -16,7 +16,6 @@ export interface UseAskTalkOptions {
   activeSessionId: string | null
 }
 
-const PAUSED_NOTICE = 'Paused: I didn’t hear anything for a while. Press Talk to carry on.'
 const STOPPED_NOTICE = 'Okay. Press Talk whenever you want to pick this up again.'
 const OFFLINE_NOTICE =
   'No AI model answered, so this reply is search results only. Check Settings → AI providers.'
@@ -28,7 +27,7 @@ const VOICE_OFF_COPY =
  * current chat thread and keeps going until End conversation or a spoken "stop".
  */
 export function useAskTalk({ onSpokenTurn, onOpenVoiceSettings, activeSessionId }: UseAskTalkOptions) {
-  const talk = useTalkLoop({ pausedNotice: PAUSED_NOTICE })
+  const talk = useTalkLoop({ startLabel: 'Talk' })
   const [setupOpen, setSetupOpen] = useState(false)
   const [enabling, setEnabling] = useState(false)
   const startedSession = useRef<string | null | undefined>(undefined)
