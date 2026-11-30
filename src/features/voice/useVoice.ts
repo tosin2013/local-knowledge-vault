@@ -21,6 +21,7 @@ export const VOICE_DEFAULTS: VoiceSettings = {
   ttsModel: 'phonon',
   output: 'provider',
   voice: '',
+  piperVoice: '',
 }
 
 let state: VoiceState = { loaded: false, settings: VOICE_DEFAULTS, status: null, checking: false }
@@ -81,7 +82,7 @@ export async function updateVoiceSettings(patch: Partial<VoiceSettings>): Promis
   try {
     const saved = await api.setSettings(patch)
     emit({ settings: saved })
-    const needsStatus = 'providerId' in patch || 'sttModel' in patch || 'ttsModel' in patch || (patch.enabled && !state.status)
+    const needsStatus = 'providerId' in patch || 'sttModel' in patch || 'ttsModel' in patch || 'piperVoice' in patch || (patch.enabled && !state.status)
     if (needsStatus) await refreshVoiceStatus()
     return saved
   } catch {

@@ -461,6 +461,8 @@ const api = {
     /** Text → WAV from the speech provider. */
     speak: (text: string): Promise<VoiceSpeakResult> => ipcRenderer.invoke('voice:speak', text),
     pull: (model: string): Promise<VoicePullProgress> => ipcRenderer.invoke('voice:pull', model),
+    /** Download Piper and one of its voices (#415); progress arrives on onPullProgress as `piper:<voice id>`. */
+    piperDownload: (voiceId: string): Promise<VoicePullProgress> => ipcRenderer.invoke('voice:piperDownload', voiceId),
     onPullProgress: (cb: (p: VoicePullProgress) => void): (() => void) => {
       const listener = (_e: unknown, p: VoicePullProgress) => cb(p)
       ipcRenderer.on('voice:pullProgress', listener)

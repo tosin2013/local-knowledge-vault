@@ -135,7 +135,7 @@ import { encryptLegacySecretFiles } from './secret-files'
 import { secretEncryptionAvailable } from './secret-store'
 import { checkForUpdate, checkForUpdateOnLaunch, getUpdateSettings, setUpdateSettings } from './update-check'
 import { explainBack, teachCheck, teachMissed, teachPlan } from './teach'
-import { getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
+import { downloadPiperVoice, getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
 import { handleMediaRequest } from './media-protocol'
 import { YOUTUBE_EMBED_FILTER, rewriteYoutubeEmbedHeaders } from './youtube-embed-headers'
 import {
@@ -1120,6 +1120,12 @@ function registerIpc(): void {
   // macOS asks once for the microphone (NSMicrophoneUsageDescription); Linux and
   // Windows answer in the renderer's getUserMedia call. A snap also needs the
   // audio-record plug connected.
+  // Piper (#415): only ever downloads when the user presses the button.
+  ipcMain.handle('voice:piperDownload', (e, voiceId: string) =>
+    downloadPiperVoice(voiceId, (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send('voice:pullProgress', p)
+    })
+  )
   ipcMain.handle('voice:micAccess', async () => {
     let granted = true
     if (process.platform === 'darwin') {

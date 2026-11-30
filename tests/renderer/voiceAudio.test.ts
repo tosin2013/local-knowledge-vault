@@ -9,7 +9,7 @@ import {
   startMic,
   systemVoiceNames,
 } from '../../src/features/voice/audio'
-import { VOICE_SETTINGS, makeVoiceStatus } from './lkv'
+import { VOICE_SETTINGS, makePiperStatus, makeVoiceStatus } from './lkv'
 
 /** A fake Web Speech API: each utterance "ends" on the next tick. */
 function installSpeech() {
@@ -103,6 +103,12 @@ describe('voice audio (#413)', () => {
     expect(providerVoiceReady(VOICE_SETTINGS, status)).toBe(true)
     expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'system' }, status)).toBe(false)
     expect(providerVoiceReady(VOICE_SETTINGS, null)).toBe(false)
+    // Piper (#415): a downloaded local voice also speaks from the main process.
+    const piper = makeVoiceStatus({ canSpeak: false, piper: makePiperStatus({ ready: true }) })
+    expect(providerVoiceReady(VOICE_SETTINGS, piper)).toBe(true)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'piper' }, piper)).toBe(true)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'piper' }, status)).toBe(false)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'system' }, piper)).toBe(false)
 
     vi.mocked(window.lkv.voice.speak).mockResolvedValue({ ok: true, audio: new Uint8Array([1]), mime: 'audio/wav' })
     await speakText('Hi', VOICE_SETTINGS, status).done

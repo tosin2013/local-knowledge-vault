@@ -337,7 +337,7 @@ async function main(): Promise<void> {
     // updates (#42)
     'updates:checkOnLaunch', 'updates:check', 'updates:getSettings', 'updates:setSettings',
     // voice (#413)
-    'voice:getSettings', 'voice:setSettings', 'voice:status', 'voice:transcribe', 'voice:speak', 'voice:pull', 'voice:micAccess',
+    'voice:getSettings', 'voice:setSettings', 'voice:status', 'voice:transcribe', 'voice:speak', 'voice:pull', 'voice:piperDownload', 'voice:micAccess',
     'teach:plan', 'teach:check', 'teach:explain', 'teach:missed',
     // mcp
     'mcp:listServers', 'mcp:addServer', 'mcp:ensureNotion', 'mcp:removeServer',
@@ -705,6 +705,17 @@ async function main(): Promise<void> {
     micAnswer = 'throw'
     assert((await voiceApi.micAccess()).granted === false, 'micAccess: a failed macOS prompt counts as denied')
     Object.defineProperty(process, 'platform', { value: realPlatform })
+    // Piper (#415): the download handler forwards progress; an unknown voice
+    // fails before any network call.
+    const piperSent: unknown[] = []
+    const piperHandler = ipcHandlers.get('voice:piperDownload')!
+    const piperEnd = (await piperHandler({ sender: { isDestroyed: () => false, send: (_c: string, p: unknown) => piperSent.push(p) } }, 'not-a-voice')) as { error?: string }
+    assert(!!piperEnd.error && piperSent.length === 1, 'voice:piperDownload forwards progress to the window')
+    await piperHandler({ sender: { isDestroyed: () => true, send: () => piperSent.push(1) } }, 'not-a-voice')
+    assert(piperSent.length === 1, 'voice:piperDownload skips a closed window')
+    ipcHandlers.set('voice:piperDownload', async (_e: unknown, id: unknown) => ({ model: `piper:${id}`, status: 'success', done: true }))
+    assert((await voiceApi.piperDownload('v1')).model === 'piper:v1', 'preload voice.piperDownload reaches main')
+    ipcHandlers.set('voice:piperDownload', piperHandler)
     // Teach mode (#418) through the preload API.
     const teachApi = api.teach as unknown as import('../electron/preload').LkvApi['teach']
     const tp = await teachApi.plan({ itemIds: ['itm_does_not_exist'] })
