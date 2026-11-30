@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createSpeechQueue,
   micErrorMessage,
   playWav,
   providerVoiceReady,
@@ -9,7 +10,7 @@ import {
   startMic,
   systemVoiceNames,
 } from '../../src/features/voice/audio'
-import { VOICE_SETTINGS, makeVoiceStatus } from './lkv'
+import { VOICE_SETTINGS, makePiperStatus, makeVoiceStatus } from './lkv'
 
 /** A fake Web Speech API: each utterance "ends" on the next tick. */
 function installSpeech() {
@@ -103,6 +104,12 @@ describe('voice audio (#413)', () => {
     expect(providerVoiceReady(VOICE_SETTINGS, status)).toBe(true)
     expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'system' }, status)).toBe(false)
     expect(providerVoiceReady(VOICE_SETTINGS, null)).toBe(false)
+    // Piper (#415): a downloaded local voice also speaks from the main process.
+    const piper = makeVoiceStatus({ canSpeak: false, piper: makePiperStatus({ ready: true }) })
+    expect(providerVoiceReady(VOICE_SETTINGS, piper)).toBe(true)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'piper' }, piper)).toBe(true)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'piper' }, status)).toBe(false)
+    expect(providerVoiceReady({ ...VOICE_SETTINGS, output: 'system' }, piper)).toBe(false)
 
     vi.mocked(window.lkv.voice.speak).mockResolvedValue({ ok: true, audio: new Uint8Array([1]), mime: 'audio/wav' })
     await speakText('Hi', VOICE_SETTINGS, status).done
@@ -142,6 +149,43 @@ describe('voice audio (#413)', () => {
     sys.stop()
     await sys.done
     await speakSentences([], VOICE_SETTINGS, status).done
+  })
+
+  it('speaks sentences that keep arriving, prefetching while one plays (#414)', async () => {
+    const status = makeVoiceStatus({ canSpeak: true })
+    const speak = vi.mocked(window.lkv.voice.speak)
+    speak.mockResolvedValue({ ok: true, audio: new Uint8Array([1]), mime: 'audio/wav' })
+    const q = createSpeechQueue(VOICE_SETTINGS, status)
+    q.push('One.')
+    q.push('  ')
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(1))
+    q.push('Two.')
+    q.push('Three.')
+    await vi.waitFor(() => expect(speak.mock.calls.map((c) => c[0])).toEqual(['One.', 'Two.', 'Three.']))
+    q.end()
+    q.push('Late.')
+    await q.done
+    expect(speak).toHaveBeenCalledTimes(3)
+
+    // Nothing queued before the end: done right away. Stop while waiting: done.
+    const empty = createSpeechQueue(VOICE_SETTINGS, status)
+    empty.end()
+    await empty.done
+    const waiting = createSpeechQueue(VOICE_SETTINGS, status)
+    waiting.push('A.')
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(4))
+    waiting.stop()
+    waiting.push('B.')
+    await waiting.done
+
+    const { spoken } = installSpeech()
+    const sys = createSpeechQueue({ ...VOICE_SETTINGS, output: 'system' }, null)
+    sys.push('X.')
+    await vi.waitFor(() => expect(spoken).toEqual(['X.']))
+    sys.push('Y.')
+    sys.end()
+    await sys.done
+    expect(spoken).toEqual(['X.', 'Y.'])
   })
 
   it('records the microphone into a 16 kHz WAV with levels', async () => {

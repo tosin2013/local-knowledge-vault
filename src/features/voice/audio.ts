@@ -122,9 +122,14 @@ export function playWav(bytes: Uint8Array): Utterance {
   }
 }
 
-/** Whether replies should come from the speech provider rather than the OS voices. */
+/**
+ * Whether replies should come from Vault's main process (the speech provider's
+ * voice, or the local Piper voice, #415) rather than the OS voices.
+ */
 export function providerVoiceReady(settings: VoiceSettings, status: VoiceStatus | null): boolean {
-  return settings.output === 'provider' && !!status?.canSpeak
+  const piper = !!status?.piper?.ready
+  if (settings.output === 'piper') return piper
+  return settings.output === 'provider' && (!!status?.canSpeak || piper)
 }
 
 /**
@@ -162,6 +167,91 @@ export function speakText(
   }
 }
 
+/** Spoken sentences that can keep arriving while earlier ones play (#414). */
+export interface SpeechQueue extends Utterance {
+  /** Add a sentence to say after the ones already queued. */
+  push: (sentence: string) => void
+  /** No more sentences are coming; `done` resolves after the last one. */
+  end: () => void
+}
+
+/**
+ * Say sentences in order as they arrive, fetching the next sentence's audio
+ * from the speech provider while the current one plays (#413, #414). Provider
+ * failures fall back to the system voice for that sentence.
+ */
+export function createSpeechQueue(
+  settings: VoiceSettings,
+  status: VoiceStatus | null,
+  onFallback?: (reason: string) => void,
+  /** System voices only: below 1 is slower ("slower" in Teach mode). Provider voices have no speed setting. */
+  rate = 1
+): SpeechQueue {
+  const pending: string[] = []
+  let ended = false
+  let stopped = false
+  let current: Utterance | null = null
+  let wake: (() => void) | null = null
+  const nudge = () => {
+    const w = wake
+    wake = null
+    w?.()
+  }
+  const next = async (): Promise<string | null> => {
+    while (!pending.length && !ended && !stopped) await new Promise<void>((r) => (wake = r))
+    return stopped ? null : (pending.shift() ?? null)
+  }
+  const provider = providerVoiceReady(settings, status) && !!window.lkv?.voice?.speak
+  const systemVoice = settings.output === 'system' ? settings.voice : ''
+  const done = (async () => {
+    if (!provider) {
+      for (let s = await next(); s !== null; s = await next()) {
+        current = speakWithSystem(s, systemVoice, rate)
+        await current.done
+      }
+      return
+    }
+    let sentence = await next()
+    let audio = sentence !== null ? window.lkv.voice.speak(sentence) : null
+    while (sentence !== null && audio) {
+      const res = await audio
+      // Prefetch the next sentence, if it's here already, while this one plays.
+      let upcoming: string | null | undefined = pending.length ? pending.shift()! : undefined
+      let upcomingAudio = upcoming ? window.lkv.voice.speak(upcoming) : null
+      if (stopped) return
+      if (res.ok) current = playWav(res.audio)
+      else {
+        onFallback?.(res.error)
+        current = speakWithSystem(sentence)
+      }
+      await current.done
+      if (upcoming === undefined) {
+        upcoming = await next()
+        upcomingAudio = upcoming !== null ? window.lkv.voice.speak(upcoming) : null
+      }
+      sentence = upcoming
+      audio = upcomingAudio
+    }
+  })()
+  return {
+    done,
+    push: (sentence) => {
+      if (ended || stopped || !sentence.trim()) return
+      pending.push(sentence)
+      nudge()
+    },
+    end: () => {
+      ended = true
+      nudge()
+    },
+    stop: () => {
+      stopped = true
+      current?.stop()
+      nudge()
+    },
+  }
+}
+
 /**
  * Speak sentences one after another, fetching the next sentence's audio while
  * the current one plays, so a long reply starts talking after its first sentence.
@@ -174,38 +264,10 @@ export function speakSentences(
   /** System voices only: below 1 is slower ("slower" in Teach mode). Provider voices have no speed setting. */
   rate = 1
 ): Utterance {
-  let stopped = false
-  let current: Utterance | null = null
-  const provider = providerVoiceReady(settings, status) && !!window.lkv?.voice?.speak
-  const done = (async () => {
-    if (!provider) {
-      for (const s of sentences) {
-        if (stopped) return
-        current = speakWithSystem(s, settings.output === 'system' ? settings.voice : '', rate)
-        await current.done
-      }
-      return
-    }
-    let next = sentences.length ? window.lkv.voice.speak(sentences[0]) : null
-    for (let i = 0; i < sentences.length && next; i++) {
-      const res = await next
-      next = i + 1 < sentences.length ? window.lkv.voice.speak(sentences[i + 1]) : null
-      if (stopped) return
-      if (res.ok) current = playWav(res.audio)
-      else {
-        onFallback?.(res.error)
-        current = speakWithSystem(sentences[i])
-      }
-      await current.done
-    }
-  })()
-  return {
-    done,
-    stop: () => {
-      stopped = true
-      current?.stop()
-    },
-  }
+  const q = createSpeechQueue(settings, status, onFallback, rate)
+  for (const s of sentences) q.push(s)
+  q.end()
+  return q
 }
 
 /** OS voice names (they load asynchronously in Chromium). */

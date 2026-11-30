@@ -16,6 +16,7 @@ import path from 'path'
 import { resolveUserDataDir } from './user-data'
 import { getProviderConfig, getProviderKey, listProviderConfigs } from './provider-store'
 import { joinUrl, readErrorDetail, redactError } from './providers/http'
+import { findPiperVoice, installPiper, piperSpeak, piperStatus, type PiperDeps } from './piper'
 import type {
   ProviderConfig,
   VoiceProviderOption,
@@ -37,6 +38,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   ttsModel: DEFAULT_TTS_MODEL,
   output: 'provider',
   voice: '',
+  piperVoice: '',
 }
 /** Ollama's `/v1/audio/speech` takes up to 4,096 characters per request. */
 export const SPEECH_CHUNK_CHARS = 4000
@@ -52,6 +54,8 @@ export interface VoiceDeps {
   /** Defaults to the SNAP environment variable. */
   isSnap?: boolean
   timeoutMs?: number
+  /** Piper (#415): download folder, platform and process overrides for tests. */
+  piper?: PiperDeps
 }
 
 /**
@@ -80,8 +84,10 @@ export function sanitizeVoiceSettings(raw: Partial<VoiceSettings> | null | undef
     providerId,
     sttModel: cleanModel(r.sttModel, base.sttModel),
     ttsModel,
-    output: r.output === 'system' || r.output === 'provider' ? r.output : base.output,
+    output: r.output === 'system' || r.output === 'provider' || r.output === 'piper' ? r.output : base.output,
     voice: typeof r.voice === 'string' ? r.voice.trim().slice(0, 200) : base.voice,
+    // Only voices Vault offers (checked licenses); anything else means none.
+    piperVoice: typeof r.piperVoice === 'string' ? (findPiperVoice(r.piperVoice.trim()) ? r.piperVoice.trim() : '') : (base.piperVoice ?? ''),
   }
 }
 
@@ -169,7 +175,30 @@ export function hasModel(installed: string[], model: string): boolean {
 
 /* ---- Status ---- */
 
+/**
+ * Whether the speech provider could speak at the last status check, per
+ * provider and model (#415). `speak` skips straight to Piper when it couldn't.
+ */
+const providerSpeaks = new Map<string, boolean>()
+const speaksKey = (s: Pick<VoiceSettings, 'providerId' | 'ttsModel'>) => `${s.providerId}\n${s.ttsModel}`
+
+/** Tests: forget what the last status checks found. */
+export function resetVoiceStatusCache(): void {
+  providerSpeaks.clear()
+}
+
 export async function voiceStatus(settings: VoiceSettings = getVoiceSettings(), deps: VoiceDeps = {}): Promise<VoiceStatus> {
+  const status = await providerStatus(settings, deps)
+  providerSpeaks.set(speaksKey(settings), status.canSpeak)
+  const piper = piperStatus(settings.piperVoice ?? '', deps.piper)
+  const piperLabel = piper.voices.find((v) => v.id === piper.voice)?.label
+  if (piper.ready && (settings.output === 'piper' || !status.canSpeak)) {
+    return { ...status, piper, ttsHint: `Spoken replies use the Piper voice ${piperLabel}, on this computer.` }
+  }
+  return { ...status, piper }
+}
+
+async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise<VoiceStatus> {
   const fetchImpl = deps.fetchImpl ?? fetch
   const snap = deps.isSnap ?? !!process.env.SNAP
   const providers = voiceProviderOptions()
@@ -407,11 +436,34 @@ export function joinWavs(parts: Uint8Array[]): Uint8Array | null {
   return out
 }
 
+/**
+ * Spoken reply audio (#413, #415). `output: 'piper'` uses only Piper. With
+ * `output: 'provider'` the provider's voice comes first; when it can't speak
+ * (or fails) and a Piper voice is downloaded, Piper answers instead. An error
+ * means the renderer falls back to the computer's own voices.
+ */
 export async function speak(
   text: string,
   settings: VoiceSettings = getVoiceSettings(),
   deps: VoiceDeps = {}
 ): Promise<VoiceSpeakResult> {
+  const piperVoice = settings.piperVoice ?? ''
+  const piperReady = !!piperVoice && piperStatus(piperVoice, deps.piper).ready
+  const withPiper = async (why?: string): Promise<VoiceSpeakResult> => {
+    const r = await piperSpeak(text, piperVoice, deps.piper)
+    if (r.ok) return { ok: true, audio: r.audio, mime: 'audio/wav' }
+    return { ok: false, error: why ? `${why}; ${r.error}` : r.error }
+  }
+  if (settings.output === 'piper') {
+    return piperReady ? withPiper() : { ok: false, error: 'The Piper voice isn’t downloaded. Download it in Settings → Voice.' }
+  }
+  if (piperReady && providerSpeaks.get(speaksKey(settings)) === false) return withPiper()
+  const res = await speakWithProvider(text, settings, deps)
+  if (!res.ok && piperReady) return withPiper(res.error)
+  return res
+}
+
+async function speakWithProvider(text: string, settings: VoiceSettings, deps: VoiceDeps): Promise<VoiceSpeakResult> {
   const chunks = splitForSpeech(text)
   if (!chunks.length) return { ok: false, error: 'Nothing to say.' }
   if (isNonCommercialSpeechModel(settings.ttsModel)) {
@@ -446,6 +498,22 @@ export async function speak(
   const audio = joinWavs(wavs)
   if (!audio) return { ok: false, error: `${target.label} didn’t return WAV audio.` }
   return { ok: true, audio, mime: 'audio/wav' }
+}
+
+/* ---- Piper download (#415) ---- */
+
+/**
+ * Download Piper and a voice after the user pressed the button, then make that
+ * voice the Piper voice. Progress goes out as `VoicePullProgress`.
+ */
+export async function downloadPiperVoice(
+  voiceId: string,
+  onProgress: (p: VoicePullProgress) => void,
+  deps: PiperDeps = {}
+): Promise<VoicePullProgress> {
+  const end = await installPiper(voiceId, onProgress, deps)
+  if (!end.error) setVoiceSettings({ piperVoice: voiceId })
+  return end
 }
 
 /* ---- Model download (Ollama) ---- */

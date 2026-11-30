@@ -199,7 +199,18 @@ export interface ChatSendInput {
   mediaWindows?: Array<{ centerSec: number; windowSec: number }>
   /** Talk it through (#413): the reply is read aloud, so ask for short spoken sentences. */
   spoken?: boolean
+  /**
+   * Streaming (#414): when set, main sends `chat:stream` events tagged with this
+   * id while the model writes, so the reply can be shown and spoken early. The
+   * finished, citation-checked message still comes back as the result.
+   */
+  streamId?: string
 }
+
+/** One streaming event for a chat turn (#414). `reset`: drop what was streamed so far. */
+export type ChatStreamEvent =
+  | { streamId: string; type: 'delta'; text: string }
+  | { streamId: string; type: 'reset' }
 
 export interface ChatSendResult {
   assistant: ChatMessage
@@ -1795,8 +1806,12 @@ export interface StudySessionReport {
 
 /* ---- Voice study (#413) ---- */
 
-/** Where spoken replies come from: the speech provider (Ollama `phonon`, …) or the OS voices (Web Speech API). */
-export type VoiceOutputEngine = 'provider' | 'system'
+/**
+ * Where spoken replies come from: the speech provider (Ollama `phonon`, …, then
+ * Piper when it's downloaded), a local Piper voice only (#415), or the OS voices
+ * (Web Speech API).
+ */
+export type VoiceOutputEngine = 'provider' | 'piper' | 'system'
 
 export interface VoiceSettings {
   /** Show the Talk controls in Study and Ask. Off by default. */
@@ -1812,6 +1827,42 @@ export interface VoiceSettings {
   output: VoiceOutputEngine
   /** Provider voice name, or the system voice's name when `output` is `system`. Empty = default voice. */
   voice: string
+  /**
+   * Piper voice id (#415), e.g. `en_US-ljspeech-medium`; '' until one is
+   * downloaded. Used when `output` is `piper`, and after the provider's voice
+   * when `output` is `provider`.
+   */
+  piperVoice?: string
+}
+
+/** One Piper voice Vault offers (#415). */
+export interface PiperVoiceInfo {
+  id: string
+  label: string
+  language: string
+  quality: 'medium' | 'high'
+  sizeBytes: number
+  /** The voice's dataset license, in plain words. */
+  license: string
+  licenseUrl: string
+  installed: boolean
+}
+
+/** The optional local Piper voice (#415). */
+export interface PiperStatus {
+  /** Piper has a build for this computer (Linux x64/arm64, Windows x64). */
+  supported: boolean
+  /** Why it isn't offered here. */
+  note?: string
+  engineInstalled: boolean
+  /** Download size of the Piper program for this computer. */
+  engineBytes: number
+  engineLicense: string
+  /** The chosen voice id ('' = none). */
+  voice: string
+  voices: PiperVoiceInfo[]
+  /** Piper and the chosen voice are downloaded. */
+  ready: boolean
 }
 
 export interface VoiceProviderOption {
@@ -1841,6 +1892,8 @@ export interface VoiceStatus {
   /** Running as a snap (the microphone needs the audio-record plug). */
   snap: boolean
   providers: VoiceProviderOption[]
+  /** The optional local Piper voice (#415). */
+  piper?: PiperStatus
 }
 
 export type VoiceTranscribeResult = { ok: true; text: string } | { ok: false; error: string }
@@ -1922,6 +1975,35 @@ export interface TeachFeedback {
   followUp?: string
   citations: Citation[]
   offline?: boolean
+}
+
+/** "Explain it back" (#416): the learner explains a note in their own words. */
+export interface ExplainBackInput {
+  /** The note the learner is explaining. */
+  itemId: string
+  attempt: string
+  /** Optional focus within the note, e.g. the Study card's question. */
+  focus?: string
+}
+
+export interface ExplainBackFeedback {
+  /** Points from the note the learner covered (plain text, no citation ids). */
+  covered: string[]
+  /** Points from the note the learner left out. */
+  missing: string[]
+  /** What the learner said that the note contradicts, with what the note says. */
+  wrong: string[]
+  /** What Vault says (and reads aloud). */
+  say: string
+  /** The note the feedback is grounded in. */
+  citations: Citation[]
+  /** Plain-language note, e.g. that no model answered so only coverage was checked. */
+  notice?: string
+  offline?: boolean
+  /** The note is gone or empty ("I couldn't find that in your notes"). */
+  notFound?: boolean
+  /** Nothing to grade: the learner should try again. */
+  retry?: boolean
 }
 
 export interface TeachMissedResult {

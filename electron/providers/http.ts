@@ -13,6 +13,14 @@ export interface GenerateInput {
    * reasoning-family models (others may reject the parameter).
    */
   reasoningEffort?: 'low' | 'medium' | 'high'
+  /**
+   * Streaming (#414): called with each piece of the reply as the model writes
+   * it. Ollama and OpenAI-compatible providers stream; others call it once with
+   * the whole reply. The returned text is still the full, finished reply.
+   */
+  onDelta?: (text: string) => void
+  /** Streaming (#414): Auto fell through to another provider after some text was streamed; discard it. */
+  onReset?: () => void
 }
 
 export type GenerateResult =

@@ -337,8 +337,8 @@ async function main(): Promise<void> {
     // updates (#42)
     'updates:checkOnLaunch', 'updates:check', 'updates:getSettings', 'updates:setSettings',
     // voice (#413)
-    'voice:getSettings', 'voice:setSettings', 'voice:status', 'voice:transcribe', 'voice:speak', 'voice:pull', 'voice:micAccess',
-    'teach:plan', 'teach:check', 'teach:missed',
+    'voice:getSettings', 'voice:setSettings', 'voice:status', 'voice:transcribe', 'voice:speak', 'voice:pull', 'voice:piperDownload', 'voice:micAccess',
+    'teach:plan', 'teach:check', 'teach:explain', 'teach:missed',
     // mcp
     'mcp:listServers', 'mcp:addServer', 'mcp:ensureNotion', 'mcp:removeServer',
     'mcp:connect', 'mcp:disconnect', 'mcp:cancelAuth', 'mcp:listTools', 'mcp:callTool',
@@ -705,6 +705,27 @@ async function main(): Promise<void> {
     micAnswer = 'throw'
     assert((await voiceApi.micAccess()).granted === false, 'micAccess: a failed macOS prompt counts as denied')
     Object.defineProperty(process, 'platform', { value: realPlatform })
+    // Streaming chat turns (#414): chat:send takes a stream id and the
+    // preload subscribes to chat:stream.
+    const sendHandler = ipcHandlers.get('chat:send')!
+    const streamSender = { isDestroyed: () => false, send: () => undefined }
+    const badTurn = await Promise.resolve(sendHandler({ sender: streamSender }, { sessionId: 'nope', text: 'hi', streamId: 's1' })).catch((e: Error) => e)
+    assert(badTurn instanceof Error && /Session not found/.test(badTurn.message), 'chat:send with a stream id still checks the session')
+    const chatApi = api.chat as unknown as import('../electron/preload').LkvApi['chat']
+    const offStream = chatApi.onStream(() => undefined)
+    assert(ipcRendererSent.some((x) => x.channel === 'chat:stream'), 'chat.onStream subscribes to chat:stream')
+    offStream()
+    // Piper (#415): the download handler forwards progress; an unknown voice
+    // fails before any network call.
+    const piperSent: unknown[] = []
+    const piperHandler = ipcHandlers.get('voice:piperDownload')!
+    const piperEnd = (await piperHandler({ sender: { isDestroyed: () => false, send: (_c: string, p: unknown) => piperSent.push(p) } }, 'not-a-voice')) as { error?: string }
+    assert(!!piperEnd.error && piperSent.length === 1, 'voice:piperDownload forwards progress to the window')
+    await piperHandler({ sender: { isDestroyed: () => true, send: () => piperSent.push(1) } }, 'not-a-voice')
+    assert(piperSent.length === 1, 'voice:piperDownload skips a closed window')
+    ipcHandlers.set('voice:piperDownload', async (_e: unknown, id: unknown) => ({ model: `piper:${id}`, status: 'success', done: true }))
+    assert((await voiceApi.piperDownload('v1')).model === 'piper:v1', 'preload voice.piperDownload reaches main')
+    ipcHandlers.set('voice:piperDownload', piperHandler)
     // Teach mode (#418) through the preload API.
     const teachApi = api.teach as unknown as import('../electron/preload').LkvApi['teach']
     const tp = await teachApi.plan({ itemIds: ['itm_does_not_exist'] })
@@ -718,6 +739,8 @@ async function main(): Promise<void> {
     })
     assert(typeof fb.say === 'string' && fb.say.length > 0, 'preload teach.check answers')
     assert((await teachApi.missed([])).cards === 0, 'preload teach.missed with nothing missed')
+    assert((await teachApi.explain({ itemId: 'itm_does_not_exist', attempt: 'x' })).notFound === true, 'preload teach.explain: unknown note → not in your notes (#416)')
+    assert(((await ipcRendererMock.invoke('teach:explain')) as { notFound?: boolean }).notFound === true, 'teach:explain tolerates a missing input')
     assert(((await ipcRendererMock.invoke('teach:missed', 'nope')) as { cards: number }).cards === 0, 'teach:missed ignores a non-list')
     delete process.env.LKV_OLLAMA_URL
     await voiceApi.setSettings({ enabled: false })

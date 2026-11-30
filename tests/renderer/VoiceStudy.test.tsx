@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { VoicePullProgress } from '../../electron/types'
-import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, makeReviewItem, makeVoiceStatus } from './lkv'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ChatSendResult, VoicePullProgress } from '../../electron/types'
+import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, makePiperStatus, makeReviewItem, makeVoiceStatus } from './lkv'
 
 // The microphone and speakers are faked: each startMic() hands the test a
 // capture it can drive (levels for turn detection) and finish.
 const mics: Array<{ onLevel?: (l: number, now: number) => void; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> }> = []
 let micError: unknown = null
 const spoken: string[] = []
+/** Sentences handed to a speech queue as they arrive (#414). */
+const queued: string[] = []
+const queueStops: Array<ReturnType<typeof vi.fn>> = []
 vi.mock('../../src/features/voice/audio', async (orig) => {
   const real = await orig<typeof import('../../src/features/voice/audio')>()
   const utter = (text: string) => {
@@ -24,6 +27,26 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
     }),
     speakText: vi.fn((text: string) => utter(text)),
     speakSentences: vi.fn((s: string[]) => utter(s.join(' '))),
+    createSpeechQueue: vi.fn((_s: unknown, _st: unknown, onFallback?: (why: string) => void) => {
+      const parts: string[] = []
+      let finish: () => void = () => undefined
+      const done = new Promise<void>((r) => (finish = r))
+      const stop = vi.fn(() => finish())
+      queueStops.push(stop)
+      return {
+        done,
+        push: (t: string) => {
+          parts.push(t)
+          queued.push(t)
+          if (t === 'Fail.') onFallback?.('speech down')
+        },
+        end: () => {
+          spoken.push(parts.join(' '))
+          finish()
+        },
+        stop,
+      }
+    }),
   }
 })
 
@@ -54,6 +77,8 @@ async function speakTurn() {
 beforeEach(() => {
   mics.length = 0
   spoken.length = 0
+  queued.length = 0
+  queueStops.length = 0
   micError = null
 })
 
@@ -160,6 +185,88 @@ describe('VoiceSettings (#413)', () => {
   })
 })
 
+describe('Piper voice in VoiceSettings (#415)', () => {
+  const MEDIUM = 'en_US-ljspeech-medium'
+  const HIGH = 'en_US-ljspeech-high'
+  const installed = (voice = MEDIUM) =>
+    makePiperStatus({
+      engineInstalled: true,
+      voice,
+      ready: true,
+      voices: makePiperStatus().voices.map((v) => ({ ...v, installed: true })),
+    })
+
+  it('downloads Piper and a voice only when asked, with progress, licenses and the snap note', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, snap: true, piper: makePiperStatus() }))
+    let progress: ((p: VoicePullProgress) => void) | null = null
+    lkv.voice.onPullProgress.mockImplementation((cb: typeof progress) => {
+      progress = cb
+      return () => undefined
+    })
+    let finish: (v: VoicePullProgress) => void = () => undefined
+    lkv.voice.piperDownload.mockImplementation(() => new Promise<VoicePullProgress>((r) => (finish = r)))
+    render(<VoiceSettings />)
+    const section = await screen.findByTestId('piper-voice')
+    expect(section).toHaveTextContent('Nothing downloads until you press the button.')
+    expect(section).toHaveTextContent('used when Ollama can’t speak')
+    expect(section).toHaveTextContent('Voice license: Public domain')
+    expect(section).toHaveTextContent('Piper is MIT-licensed. In the snap, Piper is kept in the snap’s own folder.')
+    expect(lkv.voice.piperDownload).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Download Piper and this voice (141 MB)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Download Piper and this voice (90 MB)' }))
+    expect(lkv.voice.piperDownload).toHaveBeenCalledWith(MEDIUM)
+    expect(screen.getByRole('button', { name: 'Downloading…' })).toBeDisabled()
+    expect(screen.getByRole('progressbar', { name: 'Downloading LJ Speech (US English)' })).toBeInTheDocument()
+    expect(within(section).getByText('starting')).toBeInTheDocument()
+    act(() => progress!({ model: `piper:${MEDIUM}`, status: 'downloading voice', completed: 1, total: 4 }))
+    expect(within(section).getByText('downloading voice · 25%')).toBeInTheDocument()
+    act(() => progress!({ model: `piper:${MEDIUM}`, status: 'checking', total: 4 }))
+    expect(within(section).getByText('checking · 0%')).toBeInTheDocument()
+    lkv.voice.status.mockResolvedValue(makeVoiceStatus({ canSpeak: false, piper: installed() }))
+    await act(async () => finish({ model: `piper:${MEDIUM}`, status: 'success', done: true }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ piperVoice: MEDIUM }))
+    expect(await screen.findByText('Spoken replies (Piper): ready')).toBeInTheDocument()
+    expect(screen.getByText('LJ Speech (US English) · in use')).toBeInTheDocument()
+  })
+
+  it('reports a failed Piper download and offers just the voice when Piper is there', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, piper: makePiperStatus({ engineInstalled: true }) }))
+    lkv.voice.piperDownload.mockResolvedValue({ model: `piper:${MEDIUM}`, status: 'error', done: true, error: 'The download didn’t match its checksum.' })
+    render(<VoiceSettings />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Download this voice (64 MB)' }))
+    expect(await screen.findByText('The download didn’t match its checksum.')).toBeInTheDocument()
+    expect(lkv.voice.setSettings).not.toHaveBeenCalledWith({ piperVoice: MEDIUM })
+    expect(screen.getByTestId('piper-voice')).not.toHaveTextContent('In the snap')
+  })
+
+  it('speaks with Piper when the provider cannot, and switches voices', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, piper: installed() }))
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Spoken replies (Piper): ready')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Voice' })).toHaveTextContent('Piper · LJ Speech (US English)')
+    expect(screen.getByText('LJ Speech (US English, higher quality) · downloaded')).toBeInTheDocument()
+    const statusCalls = lkv.voice.status.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Use this voice' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ piperVoice: HIGH }))
+    await waitFor(() => expect(lkv.voice.status.mock.calls.length).toBeGreaterThan(statusCalls))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Voice' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Piper · LJ Speech (US English, higher quality)' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ output: 'piper', piperVoice: HIGH }))
+  })
+
+  it('keeps the provider voice first when it can speak, and explains when Piper is not offered', async () => {
+    voiceOn(makeVoiceStatus({ canSpeak: true, piper: installed() }))
+    const { unmount } = render(<VoiceSettings />)
+    expect(await screen.findByText('Spoken replies (phonon): ready')).toBeInTheDocument()
+    unmount()
+    resetVoiceStore()
+    voiceOn(makeVoiceStatus({ piper: makePiperStatus({ supported: false, note: 'Piper isn’t offered on macOS yet.' }) }))
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Piper isn’t offered on macOS yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /this voice/ })).toBeNull()
+  })
+})
+
 describe('MicButton (#413)', () => {
   it('is hidden while voice is off', async () => {
     lkvMock()
@@ -245,7 +352,13 @@ describe('Talk it through (#413)', () => {
     expect(await screen.findByText(/Mitochondria make ATP/)).toBeInTheDocument()
     expect(screen.queryByText(/itm_1/)).toBeNull()
     expect(lkv.chat.createSession).toHaveBeenCalledWith({ title: 'Talk: Biology', filters: { project: 'Biology' } })
-    expect(lkv.chat.send).toHaveBeenCalledWith({ sessionId: 's_1', text: 'What do mitochondria do?', filters: { project: 'Biology' }, spoken: true })
+    expect(lkv.chat.send).toHaveBeenCalledWith({
+      sessionId: 's_1',
+      text: 'What do mitochondria do?',
+      filters: { project: 'Biology' },
+      spoken: true,
+      streamId: expect.stringMatching(/^stream-/),
+    })
     fireEvent.click(screen.getByText('Source: Cells'))
     expect(onOpenNote).toHaveBeenCalledWith('itm_1')
     // Same session for the next turn (conversation memory).
@@ -276,6 +389,139 @@ describe('Talk it through (#413)', () => {
     await waitFor(() => expect(mics).toHaveLength(2))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
     expect(await screen.findByRole('button', { name: 'Start talking' })).toBeInTheDocument()
+  })
+
+  it('speaks the first sentence while the reply is still being written (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string } | { streamId: string; type: 'reset' }) => void = () => undefined
+    const off = vi.fn()
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return off
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start talking' })).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Type a message'), { target: { value: 'What do mitochondria do?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => {
+      emit({ streamId: 'someone-else', type: 'delta', text: 'Ignore me. ' })
+      emit({ streamId, type: 'delta', text: 'Wrong provider. ' })
+      emit({ streamId, type: 'reset' })
+      emit({ streamId, type: 'delta', text: 'They make ATP [itm_1]. ' })
+      emit({ streamId, type: 'delta', text: 'Want a qu' })
+    })
+    // Spoken before the reply finished; citation ids never spoken or shown early.
+    expect(queued).toEqual(['They make ATP.'])
+    expect(screen.getByText(/They make ATP\. Want a qu/)).toBeInTheDocument()
+    expect(screen.queryByText(/Ignore me/)).toBeNull()
+    expect(screen.getByText('Speaking…')).toBeInTheDocument()
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'ick check?' })
+      finish({
+        assistant: makeMessage({ content: 'They make ATP [itm_1]. Want a quick check?', citations_json: JSON.stringify([{ id: 'itm_1', title: 'Cells' }]) }),
+        messages: [],
+        session: makeSession('s_1'),
+      })
+    })
+    await waitFor(() => expect(spoken).toContain('They make ATP. Want a quick check?'))
+    expect(queued).toEqual(['They make ATP.', 'Want a quick check?'])
+    expect(await screen.findByText('Source: Cells')).toBeInTheDocument()
+    expect(screen.getAllByText(/They make ATP/)).toHaveLength(1)
+    expect(off).toHaveBeenCalled()
+  })
+
+  it('stopping before the first sentence keeps the streamed reply silent (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    const startBtn = await screen.findByRole('button', { name: 'Start talking' })
+    await waitFor(() => expect(startBtn).toBeEnabled())
+    await act(async () => fireEvent.click(startBtn))
+    await waitFor(() => expect(mics).toHaveLength(1))
+    await speakTurn()
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'First sentence. Second ' })
+      finish({ assistant: makeMessage({ content: 'First sentence. Second one.' }), messages: [], session: makeSession('s_1') })
+    })
+    expect(await screen.findByText('First sentence. Second one.')).toBeInTheDocument()
+    expect(queued).toEqual([])
+    expect(spoken).toEqual([])
+  })
+
+  it('interrupting mid-reply silences the rest of it (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let finish: (v: ChatSendResult) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((r) => (finish = r))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    const startBtn = await screen.findByRole('button', { name: 'Start talking' })
+    await waitFor(() => expect(startBtn).toBeEnabled())
+    await act(async () => fireEvent.click(startBtn))
+    await waitFor(() => expect(mics).toHaveLength(1))
+    await speakTurn()
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => emit({ streamId, type: 'delta', text: 'Fail. Two ' }))
+    expect(queued).toEqual(['Fail.'])
+    expect(screen.getByText(/didn’t answer \(speech down\)/)).toBeInTheDocument()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' })))
+    expect(queueStops[0]).toHaveBeenCalled()
+    await act(async () => {
+      emit({ streamId, type: 'delta', text: 'more. Three.' })
+      finish({ assistant: makeMessage({ content: 'Fail. Two more. Three.' }), messages: [], session: makeSession('s_1') })
+    })
+    expect(queued).toEqual(['Fail.'])
+    expect(await screen.findByText('Fail. Two more. Three.')).toBeInTheDocument()
+  })
+
+  it('a failed streamed turn stops its speech and shows the error (#414)', async () => {
+    const lkv = voiceOn()
+    let emit: (ev: { streamId: string; type: 'delta'; text: string }) => void = () => undefined
+    lkv.chat.onStream.mockImplementation((cb: typeof emit) => {
+      emit = cb
+      return () => undefined
+    })
+    let fail: (e: Error) => void = () => undefined
+    let streamId = ''
+    lkv.chat.send.mockImplementation((input: { streamId?: string }) => {
+      streamId = input.streamId ?? ''
+      return new Promise<ChatSendResult>((_r, rej) => (fail = rej))
+    })
+    render(<TalkView project="" onProjectChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start talking' })).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Type a message'), { target: { value: 'Q?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(streamId).toMatch(/^stream-/))
+    await act(async () => emit({ streamId, type: 'delta', text: 'Partial. More ' }))
+    await act(async () => fail(new Error('Session not found')))
+    expect(await screen.findByText(/Session not found/)).toBeInTheDocument()
+    expect(queueStops[0]).toHaveBeenCalled()
   })
 
   it('stops on a spoken “stop” and pauses after silence', async () => {

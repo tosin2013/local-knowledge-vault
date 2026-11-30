@@ -60,15 +60,8 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
     []
   )
 
-  /** Speak a reply when spoken replies are on; resolves when the speech ends. */
-  const speak = useCallback((text: string, rate = 1): Promise<void> => {
-    const v = settingsRef.current
-    if (!v.enabled || !v.settings.spokenReplies) return Promise.resolve()
-    utter.current?.stop()
-    const u = speakSentences(splitSentences(speakableText(text)), v.settings, v.status, (why) =>
-      setNotice(`The speech provider didn’t answer (${why}); using this computer’s voice.`),
-      rate
-    )
+  /** Make `u` the speech in progress, so Stop and interrupting silence it; resolves when it ends. */
+  const trackSpeech = useCallback((u: Utterance): Promise<void> => {
     utter.current = u
     speakingRef.current = true
     setBusy('speaking')
@@ -80,6 +73,23 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
       }
     })
   }, [])
+
+  /** Let Stop or a new turn silence a reply that hasn't started speaking yet (#414). */
+  const holdSpeech = useCallback((stopReply: () => void) => {
+    utter.current = { done: Promise.resolve(), stop: stopReply }
+  }, [])
+
+  /** Speak a reply when spoken replies are on; resolves when the speech ends. */
+  const speak = useCallback((text: string, rate = 1): Promise<void> => {
+    const v = settingsRef.current
+    if (!v.enabled || !v.settings.spokenReplies) return Promise.resolve()
+    utter.current?.stop()
+    const u = speakSentences(splitSentences(speakableText(text)), v.settings, v.status, (why) =>
+      setNotice(`The speech provider didn’t answer (${why}); using this computer’s voice.`),
+      rate
+    )
+    return trackSpeech(u)
+  }, [trackSpeech])
 
   const setOnTurn = useCallback((fn: (text: string) => Promise<void>) => {
     onTurnRef.current = fn
@@ -137,6 +147,9 @@ export function useTalkLoop(opts: UseTalkLoopOptions = {}) {
     setNotice,
     stopSpeaking,
     speak,
+    settingsRef,
+    trackSpeech,
+    holdSpeech,
     setOnTurn,
     start,
     stop,
