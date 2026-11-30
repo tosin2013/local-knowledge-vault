@@ -29,6 +29,48 @@ export function splitSentences(text: string): string[] {
     .filter(Boolean)
 }
 
+/**
+ * What a reply looks like while it is still being written (#414): no reasoning
+ * (`<think>` blocks, even unfinished ones) and no citation ids yet, since they
+ * are only checked once the reply is finished. Pure.
+ */
+export function streamingPreview(raw: string): string {
+  return (raw ?? '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '')
+    .replace(/\s*\[itm_[^\]\s]*(\]|$)/g, '')
+    .replace(/^\s+/, '')
+}
+
+/**
+ * Turn a reply that arrives in pieces into whole sentences to speak (#414).
+ * `push` returns the sentences finished by that piece (a sentence counts as
+ * finished once more text follows its full stop); `end` returns the rest.
+ */
+export function createSentenceStream() {
+  let raw = ''
+  let done = 0
+  const speakable = (chunk: string) => splitSentences(speakableText(chunk))
+  return {
+    push(piece: string): string[] {
+      raw += piece
+      const rest = streamingPreview(raw).slice(done)
+      const re = /[.!?…]["'”’)\]]*\s+(?=\S)/g
+      let end = -1
+      for (let m = re.exec(rest); m; m = re.exec(rest)) end = m.index + m[0].length
+      if (end < 0) return []
+      done += end
+      return speakable(rest.slice(0, end))
+    },
+    end(): string[] {
+      const text = streamingPreview(raw)
+      const rest = text.slice(done)
+      done = text.length
+      return speakable(rest)
+    },
+  }
+}
+
 /** Average-pool resample (good enough for speech going down to 16 kHz). Pure. */
 export function downsample(samples: Float32Array, fromRate: number, toRate = 16000): Float32Array {
   if (!samples.length || fromRate <= toRate) return samples

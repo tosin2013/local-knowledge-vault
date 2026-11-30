@@ -678,6 +678,7 @@ export function createLkvMock(): LkvMock {
         session: makeSession('s_1'),
         offline: false,
       }),
+      onStream: vi.fn().mockReturnValue(() => {}),
     },
     import: {
       fromUrl: vi.fn().mockResolvedValue(makeImportResult()),

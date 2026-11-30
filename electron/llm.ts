@@ -221,8 +221,23 @@ export async function llmGenerate(input: GenerateInput | string): Promise<LlmGen
   }
   let lastErr: { error: string; provider: string; providerLabel: string } | null = null
   for (const c of resolved.candidates) {
-    const gen = await generateWith(c.provider, c.model, req)
+    // Streaming (#414): if a provider streams part of a reply and then fails,
+    // Auto tries the next one, so the listener must drop what it heard.
+    let streamed = false
+    const call: GenerateInput = req.onDelta
+      ? {
+          ...req,
+          onDelta: (t) => {
+            streamed = true
+            req.onDelta!(t)
+          },
+        }
+      : req
+    const gen = await generateWith(c.provider, c.model, call)
+    if (!gen.ok && streamed) req.onReset?.()
     if (gen.ok) {
+      // Providers that don't stream (Anthropic) hand the whole reply over at once.
+      if (req.onDelta && !streamed && gen.text) req.onDelta(gen.text)
       const local = c.provider.local && !isCloudModel(c.model)
       return {
         ok: true,

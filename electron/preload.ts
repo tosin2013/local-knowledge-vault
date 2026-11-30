@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ChatProfile,
   ChatSendInput,
+  ChatStreamEvent,
   ChatSendResult,
   ChatSession,
   CitationPackExportInput,
@@ -290,6 +291,12 @@ const api = {
       ipcRenderer.invoke('chat:listMessages', sessionId),
     send: (input: ChatSendInput): Promise<ChatSendResult> =>
       ipcRenderer.invoke('chat:send', input),
+    /** Streaming (#414): pieces of replies for turns sent with a `streamId`. */
+    onStream: (cb: (ev: ChatStreamEvent) => void): (() => void) => {
+      const listener = (_e: unknown, ev: ChatStreamEvent) => cb(ev)
+      ipcRenderer.on('chat:stream', listener)
+      return () => ipcRenderer.removeListener('chat:stream', listener)
+    },
   },
   import: {
     // #276: `project`, when given, pins the import to that project; omit (or

@@ -1,7 +1,7 @@
 /**
  * Grounded multi-turn chat: persist sessions/messages, retrieve → LLM → cite.
  */
-import type { AnswerProvider, ChatMessage, ChatSendInput, ChatSendResult, Citation, Item, SearchHit } from './types'
+import type { AnswerProvider, ChatMessage, ChatSendInput, ChatSendResult, ChatStreamEvent, Citation, Item, SearchHit } from './types'
 import {
   appendMessage,
   getPrompt,
@@ -162,7 +162,37 @@ export function composeChatStyle(systemExtra: string | undefined, spoken: boolea
 /** Exported for tests that want to inspect citation parsing */
 export { parseCitations }
 
-export async function sendChatTurn(input: ChatSendInput): Promise<ChatSendResult> {
+/** Streaming listeners for one chat turn (#414); main forwards them to the renderer. */
+export interface ChatStreamHooks {
+  /** A piece of the reply as the model writes it (raw: citations not yet validated). */
+  onDelta: (text: string) => void
+  /** Discard what was streamed so far (Auto fell through to another provider). */
+  onReset?: () => void
+}
+
+/** Where a turn's stream goes: the asking window's webContents (or a test double). */
+export interface ChatStreamTarget {
+  isDestroyed: () => boolean
+  send: (channel: 'chat:stream', ev: ChatStreamEvent) => void
+}
+
+/**
+ * Hooks that forward a turn's stream to the window that asked, as
+ * `chat:stream` events tagged with its `streamId` (#414). No id → no streaming.
+ * A window closed mid-reply is skipped.
+ */
+export function chatStreamHooks(streamId: string | undefined, target: ChatStreamTarget): ChatStreamHooks | undefined {
+  if (typeof streamId !== 'string' || !streamId) return undefined
+  const send = (ev: ChatStreamEvent) => {
+    if (!target.isDestroyed()) target.send('chat:stream', ev)
+  }
+  return {
+    onDelta: (text) => send({ streamId, type: 'delta', text }),
+    onReset: () => send({ streamId, type: 'reset' }),
+  }
+}
+
+export async function sendChatTurn(input: ChatSendInput, stream?: ChatStreamHooks): Promise<ChatSendResult> {
   const session = getSession(input.sessionId)
   if (!session) {
     throw new Error(`Session not found: ${input.sessionId}`)
@@ -317,7 +347,9 @@ export async function sendChatTurn(input: ChatSendInput): Promise<ChatSendResult
     history: recent.map((m) => ({ role: m.role, content: m.content })),
   })
 
-  const gen = await llmGenerate(grounded)
+  // The streamed pieces are only a preview: citations are validated and the
+  // answer finalized below, and the finished message replaces the preview (#414).
+  const gen = await llmGenerate(stream ? { ...grounded, onDelta: stream.onDelta, onReset: stream.onReset } : grounded)
   if (!gen.ok) {
     const content = offlineCopy(gen, 'Your message was saved — showing search context only')
     return finish(content, [], retrieval, { offline: true, error: gen.error })

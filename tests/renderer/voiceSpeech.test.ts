@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  createSentenceStream,
   createTurnDetector,
   downsample,
   encodeWav,
@@ -9,6 +10,7 @@ import {
   rms,
   speakableText,
   splitSentences,
+  streamingPreview,
   studyHint,
 } from '../../src/features/voice/speech'
 
@@ -111,5 +113,31 @@ describe('voice speech helpers (#413)', () => {
     expect(studyHint({ ...q, quote: 'Unrelated words.' }, 3)).toBeNull()
     expect(studyHint({ ...q, answer: null, quote: 'Explain it.' }, 2)).toBe('Your note says: “Explain it.”.')
     expect(studyHint({ ...q, answer: null, quote: null }, 2)).toBeNull()
+  })
+})
+
+describe('streaming speech (#414)', () => {
+  it('previews a reply without reasoning or unchecked citation ids', () => {
+    expect(streamingPreview('<think>hmm</think> Cells make ATP [itm_1]. More [itm_')).toBe('Cells make ATP. More')
+    expect(streamingPreview('Answer. <think>still thinking')).toBe('Answer. ')
+    expect(streamingPreview(undefined as unknown as string)).toBe('')
+  })
+
+  it('hands back each sentence once it is finished, and the rest at the end', () => {
+    const s = createSentenceStream()
+    expect(s.push('Mitochondria make')).toEqual([])
+    expect(s.push(' ATP [itm_1].')).toEqual([])
+    expect(s.push(' They')).toEqual(['Mitochondria make ATP.'])
+    expect(s.push(' live in cells! Really? "Yes." And')).toEqual(['They live in cells!', 'Really?', '"Yes."'])
+    expect(s.push(' more')).toEqual([])
+    expect(s.end()).toEqual(['And more'])
+    expect(s.end()).toEqual([])
+  })
+
+  it('skips reasoning that streams before the answer', () => {
+    const s = createSentenceStream()
+    expect(s.push('<think>Let me. Think. ')).toEqual([])
+    expect(s.push('</think>Fine. Ok')).toEqual(['Fine.'])
+    expect(s.end()).toEqual(['Ok'])
   })
 })

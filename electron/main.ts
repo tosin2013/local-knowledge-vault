@@ -51,7 +51,7 @@ import {
 import { searchQuery } from './search'
 import { askGrounded } from './generate'
 import { parsePersonalityPack, personalityFileName, serializePersonalityPack } from './personality-pack'
-import { sendChatTurn } from './chat'
+import { chatStreamHooks, sendChatTurn } from './chat'
 import { analyzeTestResults, parseTestResultsWithAi } from './test-to-notes'
 import { importPracticeTest, linkPracticeCard, readPracticeTestFile } from './practice-test'
 import {
@@ -719,7 +719,8 @@ function registerIpc(): void {
     updateSessionTitle(id, title)
   )
   ipcMain.handle('chat:listMessages', (_e, sessionId: string) => listMessages(sessionId))
-  ipcMain.handle('chat:send', (_e, input: ChatSendInput) => sendChatTurn(input))
+  // Streaming (#414): pieces of the reply go to the window that asked.
+  ipcMain.handle('chat:send', (e, input: ChatSendInput) => sendChatTurn(input, chatStreamHooks(input?.streamId, e.sender)))
 
   // Import from URL (#276: the renderer may pin an explicit target project)
   ipcMain.handle('import:fromUrl', (_e, url: string, project?: string | null) => {

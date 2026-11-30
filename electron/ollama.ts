@@ -99,7 +99,9 @@ export function estimateNumCtx(
  * reply off, which structured callers must treat as ran-out-of-tokens (#275).
  */
 export async function readOllamaStreamDetailed(
-  res: Response
+  res: Response,
+  /** Streaming (#414): each `response` chunk as it arrives. */
+  onDelta?: (text: string) => void
 ): Promise<{ text: string; doneReason?: string }> {
   const body = res.body
   if (!body) return { text: '' }
@@ -112,7 +114,10 @@ export async function readOllamaStreamDetailed(
     if (!line) return
     try {
       const chunk = JSON.parse(line) as { response?: string; done?: boolean; done_reason?: string }
-      if (chunk.response) out += chunk.response
+      if (chunk.response) {
+        out += chunk.response
+        onDelta?.(chunk.response)
+      }
       if (chunk.done && chunk.done_reason) doneReason = chunk.done_reason
     } catch {
       /* ignore a malformed/partial line */
@@ -173,7 +178,7 @@ export async function ollamaGenerate(
     if (!res.ok) {
       return { ok: false, error: await readErrorDetail(res, 'Ollama') }
     }
-    const { text: raw, doneReason } = await readOllamaStreamDetailed(res)
+    const { text: raw, doneReason } = await readOllamaStreamDetailed(res, req.onDelta)
     const text = stripThinking(raw)
     // done_reason "length" = num_predict cut the reply off (#275).
     return { ok: true, text, truncated: doneReason === 'length' }

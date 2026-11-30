@@ -705,6 +705,16 @@ async function main(): Promise<void> {
     micAnswer = 'throw'
     assert((await voiceApi.micAccess()).granted === false, 'micAccess: a failed macOS prompt counts as denied')
     Object.defineProperty(process, 'platform', { value: realPlatform })
+    // Streaming chat turns (#414): chat:send takes a stream id and the
+    // preload subscribes to chat:stream.
+    const sendHandler = ipcHandlers.get('chat:send')!
+    const streamSender = { isDestroyed: () => false, send: () => undefined }
+    const badTurn = await Promise.resolve(sendHandler({ sender: streamSender }, { sessionId: 'nope', text: 'hi', streamId: 's1' })).catch((e: Error) => e)
+    assert(badTurn instanceof Error && /Session not found/.test(badTurn.message), 'chat:send with a stream id still checks the session')
+    const chatApi = api.chat as unknown as import('../electron/preload').LkvApi['chat']
+    const offStream = chatApi.onStream(() => undefined)
+    assert(ipcRendererSent.some((x) => x.channel === 'chat:stream'), 'chat.onStream subscribes to chat:stream')
+    offStream()
     // Piper (#415): the download handler forwards progress; an unknown voice
     // fails before any network call.
     const piperSent: unknown[] = []

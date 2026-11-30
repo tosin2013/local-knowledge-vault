@@ -62,7 +62,8 @@ export function buildOpenAiChatBody(
   const messages: Array<{ role: string; content: string }> = []
   if (input.system) messages.push({ role: 'system', content: input.system })
   messages.push({ role: 'user', content: input.prompt })
-  const body: Record<string, unknown> = { model, messages, stream: false }
+  // Streaming (#414) only when the caller listens for pieces of the reply.
+  const body: Record<string, unknown> = { model, messages, stream: !!input.onDelta }
   const temp = opts.temperature === undefined ? 0.2 : opts.temperature
   if (temp !== null) body.temperature = temp
   if (input.maxTokens) body.max_tokens = input.maxTokens
@@ -79,6 +80,72 @@ async function postChat(t: OpenAiTarget, body: Record<string, unknown>, timeoutM
     { method: 'POST', headers: headers(t, true), body: JSON.stringify(body) },
     timeoutMs
   )
+}
+
+type ChatChoice = {
+  message?: { content?: string | Array<{ type?: string; text?: string }> }
+  delta?: { content?: string | null }
+  finish_reason?: string | null
+}
+
+/**
+ * Read an OpenAI-style `stream: true` reply (server-sent events: `data: {json}`
+ * lines, ending with `data: [DONE]`), passing each content delta to `onDelta`
+ * (#414). A server that ignores `stream` and answers with plain JSON still works.
+ */
+export async function readOpenAiStream(
+  res: Response,
+  onDelta: (text: string) => void
+): Promise<{ text: string; finishReason?: string | null }> {
+  if (/application\/json/i.test(res.headers.get('content-type') ?? '')) {
+    const data = (await res.json()) as { choices?: ChatChoice[] }
+    const choice = data.choices?.[0]
+    const text = contentText(choice?.message?.content)
+    if (text) onDelta(text)
+    return { text, finishReason: choice?.finish_reason }
+  }
+  let out = ''
+  let finishReason: string | null | undefined
+  const absorb = (line: string): void => {
+    if (!line.startsWith('data:')) return
+    const payload = line.slice(5).trim()
+    if (!payload || payload === '[DONE]') return
+    try {
+      const chunk = JSON.parse(payload) as { choices?: ChatChoice[] }
+      const choice = chunk.choices?.[0]
+      const piece = choice?.delta?.content
+      if (piece) {
+        out += piece
+        onDelta(piece)
+      }
+      if (choice?.finish_reason) finishReason = choice.finish_reason
+    } catch {
+      /* ignore a malformed event */
+    }
+  }
+  const body = res.body
+  if (body) {
+    const reader = body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let nl = buffer.indexOf('\n')
+      while (nl >= 0) {
+        absorb(buffer.slice(0, nl).trim())
+        buffer = buffer.slice(nl + 1)
+        nl = buffer.indexOf('\n')
+      }
+    }
+    absorb((buffer + decoder.decode()).trim())
+  }
+  return { text: out, finishReason }
+}
+
+function contentText(content: string | Array<{ type?: string; text?: string }> | undefined): string {
+  return Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? '')
 }
 
 export async function openAiChat(
@@ -106,17 +173,13 @@ export async function openAiChat(
       }
     }
     if (!res.ok) return { ok: false, error: await readErrorDetail(res, t.label ?? 'Provider') }
-    const data = (await res.json()) as {
-      choices?: Array<{
-        message?: { content?: string | Array<{ type?: string; text?: string }> }
-        finish_reason?: string | null
-      }>
+    if (input.onDelta) {
+      const streamed = await readOpenAiStream(res, input.onDelta)
+      return { ok: true, text: stripThinking(streamed.text), truncated: streamed.finishReason === 'length' }
     }
+    const data = (await res.json()) as { choices?: ChatChoice[] }
     const choice = data.choices?.[0]
-    const content = choice?.message?.content
-    const text = Array.isArray(content)
-      ? content.map((c) => c.text ?? '').join('')
-      : (content ?? '')
+    const text = contentText(choice?.message?.content)
     // A "length" finish means the output-token limit was hit — reasoning models
     // can spend the whole budget thinking and leave nothing for the answer (#275).
     const truncated = choice?.finish_reason === 'length'
