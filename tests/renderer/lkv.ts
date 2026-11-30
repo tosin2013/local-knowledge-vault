@@ -36,6 +36,7 @@ import type {
   StudyCalibration,
   StudyCardQuestion,
   StudySessionReport,
+  PiperStatus,
   VoiceStatus,
 } from '../../electron/types'
 
@@ -63,6 +64,23 @@ export function makeVoiceStatus(overrides: Partial<VoiceStatus> = {}): VoiceStat
     voices: [],
     snap: false,
     providers: [{ id: 'ollama', label: 'Ollama', local: true }],
+    ...overrides,
+  }
+}
+
+/** Piper status (#415): supported, nothing downloaded yet, unless overridden. */
+export function makePiperStatus(overrides: Partial<PiperStatus> = {}): PiperStatus {
+  return {
+    supported: true,
+    engineInstalled: false,
+    engineBytes: 26_460_462,
+    engineLicense: 'Piper is MIT-licensed.',
+    voice: '',
+    ready: false,
+    voices: [
+      { id: 'en_US-ljspeech-medium', label: 'LJ Speech (US English)', language: 'en_US', quality: 'medium', sizeBytes: 63_536_351, license: 'Public domain', licenseUrl: 'https://keithito.com/LJ-Speech-Dataset/', installed: false },
+      { id: 'en_US-ljspeech-high', label: 'LJ Speech (US English, higher quality)', language: 'en_US', quality: 'high', sizeBytes: 114_203_981, license: 'Public domain', licenseUrl: 'https://keithito.com/LJ-Speech-Dataset/', installed: false },
+    ],
     ...overrides,
   }
 }
@@ -726,6 +744,7 @@ export function createLkvMock(): LkvMock {
     teach: {
       plan: vi.fn().mockResolvedValue({ concepts: [], citations: [], notFound: true, notice: 'I couldn’t find that in your notes.' }),
       check: vi.fn().mockResolvedValue({ verdict: 'right', say: 'Yes, that’s right.', retry: false, missed: false, citations: [] }),
+      explain: vi.fn().mockResolvedValue({ covered: ['Mitochondria make ATP'], missing: [], wrong: [], say: 'You covered: Mitochondria make ATP. Nothing important is missing.', citations: [{ id: 'itm_1', title: 'Cells' }] }),
       missed: vi.fn().mockResolvedValue({ enrolled: 1, madeDue: 0, cards: 2 }),
     },
     voice: {
@@ -738,6 +757,7 @@ export function createLkvMock(): LkvMock {
       transcribe: vi.fn().mockResolvedValue({ ok: true, text: 'spoken answer' }),
       speak: vi.fn().mockResolvedValue({ ok: false, error: 'no speech model' }),
       pull: vi.fn().mockResolvedValue({ model: 'lfm3-audio', status: 'success', done: true }),
+      piperDownload: vi.fn().mockResolvedValue({ model: 'piper:en_US-ljspeech-medium', status: 'success', done: true }),
       onPullProgress: vi.fn().mockReturnValue(() => undefined),
       micAccess: vi.fn().mockResolvedValue({ granted: true, snap: false }),
     },

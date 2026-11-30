@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ChatSendResult, VoicePullProgress } from '../../electron/types'
-import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, makeReviewItem, makeVoiceStatus } from './lkv'
+import { VOICE_SETTINGS, lkvMock, makeSession, makeCardQuestion, makeMessage, makePiperStatus, makeReviewItem, makeVoiceStatus } from './lkv'
 
 // The microphone and speakers are faked: each startMic() hands the test a
 // capture it can drive (levels for turn detection) and finish.
@@ -182,6 +182,88 @@ describe('VoiceSettings (#413)', () => {
     ;(window.lkv as unknown as Record<string, unknown>).voice = undefined
     const { container } = render(<VoiceSettings />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('Piper voice in VoiceSettings (#415)', () => {
+  const MEDIUM = 'en_US-ljspeech-medium'
+  const HIGH = 'en_US-ljspeech-high'
+  const installed = (voice = MEDIUM) =>
+    makePiperStatus({
+      engineInstalled: true,
+      voice,
+      ready: true,
+      voices: makePiperStatus().voices.map((v) => ({ ...v, installed: true })),
+    })
+
+  it('downloads Piper and a voice only when asked, with progress, licenses and the snap note', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, snap: true, piper: makePiperStatus() }))
+    let progress: ((p: VoicePullProgress) => void) | null = null
+    lkv.voice.onPullProgress.mockImplementation((cb: typeof progress) => {
+      progress = cb
+      return () => undefined
+    })
+    let finish: (v: VoicePullProgress) => void = () => undefined
+    lkv.voice.piperDownload.mockImplementation(() => new Promise<VoicePullProgress>((r) => (finish = r)))
+    render(<VoiceSettings />)
+    const section = await screen.findByTestId('piper-voice')
+    expect(section).toHaveTextContent('Nothing downloads until you press the button.')
+    expect(section).toHaveTextContent('used when Ollama can’t speak')
+    expect(section).toHaveTextContent('Voice license: Public domain')
+    expect(section).toHaveTextContent('Piper is MIT-licensed. In the snap, Piper is kept in the snap’s own folder.')
+    expect(lkv.voice.piperDownload).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Download Piper and this voice (141 MB)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Download Piper and this voice (90 MB)' }))
+    expect(lkv.voice.piperDownload).toHaveBeenCalledWith(MEDIUM)
+    expect(screen.getByRole('button', { name: 'Downloading…' })).toBeDisabled()
+    expect(screen.getByRole('progressbar', { name: 'Downloading LJ Speech (US English)' })).toBeInTheDocument()
+    expect(within(section).getByText('starting')).toBeInTheDocument()
+    act(() => progress!({ model: `piper:${MEDIUM}`, status: 'downloading voice', completed: 1, total: 4 }))
+    expect(within(section).getByText('downloading voice · 25%')).toBeInTheDocument()
+    act(() => progress!({ model: `piper:${MEDIUM}`, status: 'checking', total: 4 }))
+    expect(within(section).getByText('checking · 0%')).toBeInTheDocument()
+    lkv.voice.status.mockResolvedValue(makeVoiceStatus({ canSpeak: false, piper: installed() }))
+    await act(async () => finish({ model: `piper:${MEDIUM}`, status: 'success', done: true }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ piperVoice: MEDIUM }))
+    expect(await screen.findByText('Spoken replies (Piper): ready')).toBeInTheDocument()
+    expect(screen.getByText('LJ Speech (US English) · in use')).toBeInTheDocument()
+  })
+
+  it('reports a failed Piper download and offers just the voice when Piper is there', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, piper: makePiperStatus({ engineInstalled: true }) }))
+    lkv.voice.piperDownload.mockResolvedValue({ model: `piper:${MEDIUM}`, status: 'error', done: true, error: 'The download didn’t match its checksum.' })
+    render(<VoiceSettings />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Download this voice (64 MB)' }))
+    expect(await screen.findByText('The download didn’t match its checksum.')).toBeInTheDocument()
+    expect(lkv.voice.setSettings).not.toHaveBeenCalledWith({ piperVoice: MEDIUM })
+    expect(screen.getByTestId('piper-voice')).not.toHaveTextContent('In the snap')
+  })
+
+  it('speaks with Piper when the provider cannot, and switches voices', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ canSpeak: false, piper: installed() }))
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Spoken replies (Piper): ready')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Voice' })).toHaveTextContent('Piper · LJ Speech (US English)')
+    expect(screen.getByText('LJ Speech (US English, higher quality) · downloaded')).toBeInTheDocument()
+    const statusCalls = lkv.voice.status.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Use this voice' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ piperVoice: HIGH }))
+    await waitFor(() => expect(lkv.voice.status.mock.calls.length).toBeGreaterThan(statusCalls))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Voice' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Piper · LJ Speech (US English, higher quality)' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ output: 'piper', piperVoice: HIGH }))
+  })
+
+  it('keeps the provider voice first when it can speak, and explains when Piper is not offered', async () => {
+    voiceOn(makeVoiceStatus({ canSpeak: true, piper: installed() }))
+    const { unmount } = render(<VoiceSettings />)
+    expect(await screen.findByText('Spoken replies (phonon): ready')).toBeInTheDocument()
+    unmount()
+    resetVoiceStore()
+    voiceOn(makeVoiceStatus({ piper: makePiperStatus({ supported: false, note: 'Piper isn’t offered on macOS yet.' }) }))
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Piper isn’t offered on macOS yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /this voice/ })).toBeNull()
   })
 })
 

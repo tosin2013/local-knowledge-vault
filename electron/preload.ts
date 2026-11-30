@@ -75,6 +75,8 @@ import type {
   TeachCheckInput,
   TeachFeedback,
   TeachMissedResult,
+  ExplainBackFeedback,
+  ExplainBackInput,
   TeachPlan,
   TeachPlanInput,
   VoicePullProgress,
@@ -452,6 +454,8 @@ const api = {
   teach: {
     plan: (input: TeachPlanInput): Promise<TeachPlan> => ipcRenderer.invoke('teach:plan', input),
     check: (input: TeachCheckInput): Promise<TeachFeedback> => ipcRenderer.invoke('teach:check', input),
+    /** "Explain it back" (#416): grounded feedback on the learner's own explanation of a note. */
+    explain: (input: ExplainBackInput): Promise<ExplainBackFeedback> => ipcRenderer.invoke('teach:explain', input),
     /** Notes behind missed concepts → Study cards due now (after the learner confirms). */
     missed: (itemIds: string[]): Promise<TeachMissedResult> => ipcRenderer.invoke('teach:missed', itemIds),
   },
@@ -464,6 +468,8 @@ const api = {
     /** Text → WAV from the speech provider. */
     speak: (text: string): Promise<VoiceSpeakResult> => ipcRenderer.invoke('voice:speak', text),
     pull: (model: string): Promise<VoicePullProgress> => ipcRenderer.invoke('voice:pull', model),
+    /** Download Piper and one of its voices (#415); progress arrives on onPullProgress as `piper:<voice id>`. */
+    piperDownload: (voiceId: string): Promise<VoicePullProgress> => ipcRenderer.invoke('voice:piperDownload', voiceId),
     onPullProgress: (cb: (p: VoicePullProgress) => void): (() => void) => {
       const listener = (_e: unknown, p: VoicePullProgress) => cb(p)
       ipcRenderer.on('voice:pullProgress', listener)

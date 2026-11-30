@@ -134,8 +134,8 @@ import {
 import { encryptLegacySecretFiles } from './secret-files'
 import { secretEncryptionAvailable } from './secret-store'
 import { checkForUpdate, checkForUpdateOnLaunch, getUpdateSettings, setUpdateSettings } from './update-check'
-import { teachCheck, teachMissed, teachPlan } from './teach'
-import { getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
+import { explainBack, teachCheck, teachMissed, teachPlan } from './teach'
+import { downloadPiperVoice, getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
 import { handleMediaRequest } from './media-protocol'
 import { YOUTUBE_EMBED_FILTER, rewriteYoutubeEmbedHeaders } from './youtube-embed-headers'
 import {
@@ -225,6 +225,7 @@ import type {
   VoiceSettings,
   TeachCheckInput,
   TeachPlanInput,
+  ExplainBackInput,
   StudyEnrollOptions,
 } from './types'
 
@@ -1104,6 +1105,7 @@ function registerIpc(): void {
   // Teach mode (#418): concepts from notes, grounded checks, missed concepts → Study.
   ipcMain.handle('teach:plan', (_e, input: TeachPlanInput) => teachPlan(input ?? {}))
   ipcMain.handle('teach:check', (_e, input: TeachCheckInput) => teachCheck(input))
+  ipcMain.handle('teach:explain', (_e, input: ExplainBackInput) => explainBack(input))
   ipcMain.handle('teach:missed', (_e, itemIds: string[]) => teachMissed(Array.isArray(itemIds) ? itemIds : []))
   // Voice study (#413): OpenAI-compatible audio routes (Ollama lfm3-audio / phonon by default).
   ipcMain.handle('voice:getSettings', () => getVoiceSettings())
@@ -1119,6 +1121,12 @@ function registerIpc(): void {
   // macOS asks once for the microphone (NSMicrophoneUsageDescription); Linux and
   // Windows answer in the renderer's getUserMedia call. A snap also needs the
   // audio-record plug connected.
+  // Piper (#415): only ever downloads when the user presses the button.
+  ipcMain.handle('voice:piperDownload', (e, voiceId: string) =>
+    downloadPiperVoice(voiceId, (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send('voice:pullProgress', p)
+    })
+  )
   ipcMain.handle('voice:micAccess', async () => {
     let granted = true
     if (process.platform === 'darwin') {
