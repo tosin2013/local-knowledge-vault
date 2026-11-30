@@ -21,6 +21,8 @@ export function micErrorMessage(err: unknown, snap: boolean): string {
 export interface MicCapture {
   /** Stop listening and return the recording as a 16 kHz mono WAV (null when nothing was captured). */
   stop: () => Promise<Uint8Array | null>
+  /** Drop everything but the last `ms` of audio, e.g. silence before the learner speaks (#437). */
+  keepLast: (ms: number) => void
   /** Stop without keeping the audio. */
   cancel: () => void
 }
@@ -70,6 +72,11 @@ export async function startMic(onLevel?: (level: number, now: number) => void): 
         at += c.length
       }
       return encodeWav(downsample(all, rate, 16000), Math.min(rate, 16000))
+    },
+    keepLast: (ms) => {
+      const want = (ms / 1000) * ctx.sampleRate
+      let kept = chunks.reduce((n, c) => n + c.length, 0)
+      while (chunks.length && kept - chunks[0].length >= want) kept -= chunks.shift()!.length
     },
     cancel: close,
   }
