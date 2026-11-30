@@ -19,7 +19,7 @@ uses the matching section below as the release notes.
 - **Talk it through** is a clearly labeled button in the Ask composer, always visible even when Voice is off. One press starts a continuous hands-free conversation in the current chat, using the same project filters, with replies and citations in the same thread. It keeps listening and answering until you press **End conversation** or say "stop". While it runs, Ask shows whether it is listening, thinking or speaking, and talking interrupts a spoken reply. If Voice is not set up yet, the button explains how and opens Settings → AI providers → Voice, or lets you turn Voice on from Ask. The hold-to-dictate mic is still there. (#426)
 
 ### Fixed
-- **Blank window at startup** (seen on macOS after the keychain prompt): Vault now tries again when its page doesn't load, and reloads it once if the page's process dies. If that doesn't work, it shows an error with **Try again** instead of a blank window. (#439)
+- **Blank window at startup** (seen on macOS after the keychain prompt): Vault now tries again when its page doesn't load or stays empty, and reloads it once if the page's process dies. If that doesn't work, it shows an error with **Try again** instead of a blank window. (#439)
 
 ## [0.6.0] — Study a video
 
