@@ -18,6 +18,7 @@ import StopIcon from '@mui/icons-material/Stop'
 import QuizIcon from '@mui/icons-material/Quiz'
 import SchoolIcon from '@mui/icons-material/School'
 import ContentPasteIcon from '@mui/icons-material/ContentPaste'
+import RecordVoiceOverIcon from '@mui/icons-material/RecordVoiceOver'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import type { Citation, ReviewGrade, ReviewQueueItem } from '../../../electron/types'
 import { ProjectSelect } from '../ProjectSelect'
@@ -41,6 +42,7 @@ import {
   type TeachSummary,
 } from './teachFlow'
 import { PasteToLearnDialog } from './PasteToLearnDialog'
+import { explainPromptText } from './ExplainBack'
 import { useVoice } from './useVoice'
 
 export interface TalkViewProps {
@@ -65,6 +67,9 @@ type Busy = 'idle' | 'thinking' | 'speaking'
 const QUIZ_CARDS = 5
 const TEACH_WORDS = /^(teach me( this| these notes)?|teach)$/i
 const QUIZ_WORDS = /\b(quiz me|test me|ask me (a|some) questions?)\b/i
+/** "Explain it back" (#416): explain the last cited note in your own words. */
+const EXPLAIN_WORDS = /^(let me )?explain (it|that|this)( back)?[.!]?$/i
+const CANCEL_WORDS = /^(cancel|never ?mind|skip( it)?)[.!]?$/i
 
 function parseCitations(json: string | null): Citation[] {
   if (!json) return []
@@ -99,6 +104,11 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
   const [teach, setTeach] = useState<TeachState | null>(null)
   const [lesson, setLesson] = useState<TeachSummary | null>(null)
   const [pasteOpen, setPasteOpen] = useState(false)
+  /** The note to explain back (#416), and the last note a reply cited. */
+  const explainRef = useRef<Citation | null>(null)
+  const [explaining, setExplaining] = useState<Citation | null>(null)
+  const lastSourceRef = useRef<Citation | null>(null)
+  const [lastSource, setLastSource] = useState<Citation | null>(null)
   const tallyRef = useRef<Record<ReviewGrade, number>>({ again: 0, hard: 0, good: 0, easy: 0 })
   const sessionRef = useRef<string | null>(null)
   const quizRef = useRef<{ sessionId: string; cards: ReviewQueueItem[]; index: number } | null>(null)
@@ -120,6 +130,9 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
     setTeach(null)
     setLesson(null)
     setLines([])
+    setExplainState(null)
+    lastSourceRef.current = null
+    setLastSource(null)
   }, [project])
 
   const stopSpeaking = useCallback(() => {
@@ -137,8 +150,18 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
     []
   )
 
-  const add = (role: Line['role'], text: string, citations?: Citation[]) =>
+  const add = (role: Line['role'], text: string, citations?: Citation[]) => {
     setLines((prev) => [...prev, { id: nextId.current++, role, text, citations }])
+    if (citations?.length) {
+      lastSourceRef.current = citations[0]
+      setLastSource(citations[0])
+    }
+  }
+
+  const setExplainState = (c: Citation | null) => {
+    explainRef.current = c
+    setExplaining(c)
+  }
 
   /** Show and (when spoken replies are on) say a line; resolves when the speech ends. */
   const say = useCallback((text: string, citations?: Citation[], rate = 1): Promise<void> => {
@@ -393,6 +416,40 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
     void startLesson({ itemIds: [teachNoteId] })
   }, [teachNoteId, onTeachStarted, startLesson])
 
+  /** "Explain it back" (#416): ask for an explanation of the last cited note. */
+  const startExplain = useCallback(() => {
+    const src = lastSourceRef.current
+    if (!src || !window.lkv?.teach?.explain) {
+      return void say('Ask me about something in your notes first. Then say “explain it back” and I’ll ask you to explain it in your own words.')
+    }
+    setExplainState(src)
+    void say(explainPromptText(src.title), [src])
+  }, [say])
+
+  /** The learner's explanation → what they covered, missed and got wrong, from that note. */
+  const explainTurn = useCallback(
+    async (text: string) => {
+      const src = explainRef.current!
+      if (parseSpokenCommand(text) === 'stop' || CANCEL_WORDS.test(text)) {
+        setExplainState(null)
+        return void say('Okay, we’ll leave that one.')
+      }
+      setBusy('thinking')
+      try {
+        const fb = await window.lkv.teach.explain({ itemId: src.id, attempt: text })
+        setBusy('idle')
+        if (!fb.retry) setExplainState(null)
+        if (fb.notice) setNotice(fb.notice)
+        void say(fb.say, fb.citations)
+      } catch (e) {
+        setBusy('idle')
+        setExplainState(null)
+        setNotice(e instanceof Error ? e.message : String(e))
+      }
+    },
+    [say]
+  )
+
   /** One learner turn, spoken or typed. */
   const respond = useCallback(
     async (text: string) => {
@@ -408,6 +465,10 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
         await quizTurn(t)
         return
       }
+      if (explainRef.current) {
+        await explainTurn(t)
+        return
+      }
       if (parseSpokenCommand(t) === 'stop') {
         runningRef.current = false
         setRunning(false)
@@ -419,6 +480,7 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
         await startLesson(project ? { project } : {})
         return
       }
+      if (EXPLAIN_WORDS.test(t)) return startExplain()
       if (QUIZ_WORDS.test(t)) {
         await startQuiz()
         return
@@ -445,7 +507,7 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
         setNotice(e instanceof Error ? e.message : String(e))
       }
     },
-    [project, quizTurn, teachTurn, startQuiz, startLesson, say, stopSpeaking, mic]
+    [project, quizTurn, teachTurn, explainTurn, startExplain, startQuiz, startLesson, say, stopSpeaking, mic]
   )
 
   /** The hands-free loop: listen → pause ends the turn → answer → listen again. */
@@ -522,8 +584,8 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
         <ProjectSelect value={project} onChange={onProjectChange} />
         <Typography variant="body2" sx={{ color: 'text.secondary', flex: 1, minWidth: 200 }}>
-          Talk about your notes: ask Vault to explain something, say “teach me” for a lesson, or “quiz me”. Answers come
-          from your notes, with sources below each reply.
+          Talk about your notes: ask Vault to explain something, say “teach me” for a lesson, “quiz me”, or “explain it
+          back” to explain a note in your own words. Answers come from your notes, with sources below each reply.
         </Typography>
       </Stack>
 
@@ -539,6 +601,16 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
         </Button>
         <Button size="small" variant="outlined" startIcon={<ContentPasteIcon />} disabled={!!teach} onClick={() => setPasteOpen(true)}>
           Paste notes to learn
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<RecordVoiceOverIcon />}
+          disabled={!lastSource || busy === 'thinking' || !!teach || !!quiz || !!explaining}
+          onClick={() => void respond('Explain it back')}
+          title={lastSource ? `Explain “${lastSource.title}” in your own words` : 'Ask about your notes first'}
+        >
+          Explain it back
         </Button>
       </Stack>
       <PasteToLearnDialog
@@ -707,6 +779,22 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
         </Alert>
       )}
 
+      {explaining && (
+        <Card variant="outlined" data-testid="talk-explain" sx={{ flexShrink: 0 }}>
+          <CardContent>
+            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+              Explain it back · say or type it in your own words
+            </Typography>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+              {explaining.title}
+            </Typography>
+            <Button size="small" sx={{ mt: 0.5 }} onClick={() => void respond('cancel')}>
+              Cancel
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {quiz && (
         <Card variant="outlined" data-testid="talk-quiz">
           <CardContent>
@@ -809,7 +897,7 @@ export function TalkView({ project, onProjectChange, onOpenNote, teachNoteId, on
           fullWidth
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          placeholder={teach || quiz ? 'Type your answer (or “hint”)' : 'Type instead: ask about your notes, “teach me” or “quiz me”'}
+          placeholder={explaining ? 'Type your explanation' : teach || quiz ? 'Type your answer (or “hint”)' : 'Type instead: ask about your notes, “teach me” or “quiz me”'}
           slotProps={{ htmlInput: { 'aria-label': 'Type a message' } }}
         />
         <Button type="submit" variant="outlined" disabled={!typed.trim() || busy === 'thinking'}>

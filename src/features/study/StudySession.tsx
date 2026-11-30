@@ -33,6 +33,7 @@ import { RepeatedPicks } from './RepeatedPicks'
 import { SESSION_CARDS, sessionReadyLabel } from './sessionSize'
 import { readPairsPref } from './pairsPref'
 import { MicButton } from '../voice/MicButton'
+import { ExplainBack } from '../voice/ExplainBack'
 import { useVoice } from '../voice/useVoice'
 import { speakText, type Utterance } from '../voice/audio'
 import { speakableText, studyHint } from '../voice/speech'
@@ -758,6 +759,9 @@ export function StudySession({ project, onOpenNote, onGraded, limit = SESSION_CA
                         <Button size="small" onClick={() => setShowSection((v) => !v)}>
                           {showSection ? 'Hide the section' : 'Show the whole section'}
                         </Button>
+                      )}
+                      {question.origin !== 'practice-test' && (
+                        <ExplainBack itemId={question.itemId} title={question.title} focus={question.question} onOpenNote={onOpenNote} talk={talk} />
                       )}
                     </Stack>
                     <Collapse in={showSection} unmountOnExit>

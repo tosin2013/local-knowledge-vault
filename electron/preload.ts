@@ -74,6 +74,8 @@ import type {
   TeachCheckInput,
   TeachFeedback,
   TeachMissedResult,
+  ExplainBackFeedback,
+  ExplainBackInput,
   TeachPlan,
   TeachPlanInput,
   VoicePullProgress,
@@ -445,6 +447,8 @@ const api = {
   teach: {
     plan: (input: TeachPlanInput): Promise<TeachPlan> => ipcRenderer.invoke('teach:plan', input),
     check: (input: TeachCheckInput): Promise<TeachFeedback> => ipcRenderer.invoke('teach:check', input),
+    /** "Explain it back" (#416): grounded feedback on the learner's own explanation of a note. */
+    explain: (input: ExplainBackInput): Promise<ExplainBackFeedback> => ipcRenderer.invoke('teach:explain', input),
     /** Notes behind missed concepts → Study cards due now (after the learner confirms). */
     missed: (itemIds: string[]): Promise<TeachMissedResult> => ipcRenderer.invoke('teach:missed', itemIds),
   },

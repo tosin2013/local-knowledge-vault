@@ -725,6 +725,7 @@ export function createLkvMock(): LkvMock {
     teach: {
       plan: vi.fn().mockResolvedValue({ concepts: [], citations: [], notFound: true, notice: 'I couldn’t find that in your notes.' }),
       check: vi.fn().mockResolvedValue({ verdict: 'right', say: 'Yes, that’s right.', retry: false, missed: false, citations: [] }),
+      explain: vi.fn().mockResolvedValue({ covered: ['Mitochondria make ATP'], missing: [], wrong: [], say: 'You covered: Mitochondria make ATP. Nothing important is missing.', citations: [{ id: 'itm_1', title: 'Cells' }] }),
       missed: vi.fn().mockResolvedValue({ enrolled: 1, madeDue: 0, cards: 2 }),
     },
     voice: {
