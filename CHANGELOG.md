@@ -6,6 +6,14 @@ uses the matching section below as the release notes.
 
 ## [Unreleased]
 
+## [0.7.0] — Talk it through
+
+Talk with Vault about your notes, by voice or typing, in Study and in Ask. Replies are spoken as they
+are written, and every answer still cites your notes or says it doesn't know.
+
+Known limits: very quiet speech may not be heard (#437). The Windows installer is built and packaged by
+CI, but this version has not been tested by hand on Windows.
+
 ### Study
 - **Exam readiness** on Study home, for the picked project: notes are grouped into Strong, Shaky and Not studied from your existing reviews (grades, lapses, confident-but-wrong answers), the exam date, and notes you have not studied yet. Each note lists the evidence; Vault never says "you're ready" or predicts a score. **Work on weak spots** starts a Study session on the shaky and not-studied notes first, including cards that are not due yet. (#420)
 - **Voice study** (off by default; Settings → AI providers → Voice): **Talk it through**, a new Study section, is a spoken conversation about your notes. Replies come from the same grounded chat as Ask, with sources on screen, and are read aloud in short sentences. One press starts hands-free mode, where a pause ends your turn and talking interrupts Vault; push-to-talk is an option, and typing always works. Say "quiz me" for Study cards inside the conversation: Vault asks first, gives hints in steps, reads the cited answer after you try, and your spoken grade feeds spaced review. Study sessions get a hold-to-answer mic, stepped hints and read-aloud, and Ask gets a mic button. Speech uses Ollama's OpenAI-compatible audio routes (`lfm3-audio` to listen, `phonon` voices to speak), or your computer's voices when `phonon` isn't installed. Any OpenAI-compatible provider with those routes works the same way. The snap asks for the `audio-record` plug. (#413)
