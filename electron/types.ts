@@ -1966,6 +1966,35 @@ export interface TeachFeedback {
   offline?: boolean
 }
 
+/** "Explain it back" (#416): the learner explains a note in their own words. */
+export interface ExplainBackInput {
+  /** The note the learner is explaining. */
+  itemId: string
+  attempt: string
+  /** Optional focus within the note, e.g. the Study card's question. */
+  focus?: string
+}
+
+export interface ExplainBackFeedback {
+  /** Points from the note the learner covered (plain text, no citation ids). */
+  covered: string[]
+  /** Points from the note the learner left out. */
+  missing: string[]
+  /** What the learner said that the note contradicts, with what the note says. */
+  wrong: string[]
+  /** What Vault says (and reads aloud). */
+  say: string
+  /** The note the feedback is grounded in. */
+  citations: Citation[]
+  /** Plain-language note, e.g. that no model answered so only coverage was checked. */
+  notice?: string
+  offline?: boolean
+  /** The note is gone or empty ("I couldn't find that in your notes"). */
+  notFound?: boolean
+  /** Nothing to grade: the learner should try again. */
+  retry?: boolean
+}
+
 export interface TeachMissedResult {
   /** Notes that got Study cards for the first time. */
   enrolled: number

@@ -338,7 +338,7 @@ async function main(): Promise<void> {
     'updates:checkOnLaunch', 'updates:check', 'updates:getSettings', 'updates:setSettings',
     // voice (#413)
     'voice:getSettings', 'voice:setSettings', 'voice:status', 'voice:transcribe', 'voice:speak', 'voice:pull', 'voice:piperDownload', 'voice:micAccess',
-    'teach:plan', 'teach:check', 'teach:missed',
+    'teach:plan', 'teach:check', 'teach:explain', 'teach:missed',
     // mcp
     'mcp:listServers', 'mcp:addServer', 'mcp:ensureNotion', 'mcp:removeServer',
     'mcp:connect', 'mcp:disconnect', 'mcp:cancelAuth', 'mcp:listTools', 'mcp:callTool',
@@ -729,6 +729,8 @@ async function main(): Promise<void> {
     })
     assert(typeof fb.say === 'string' && fb.say.length > 0, 'preload teach.check answers')
     assert((await teachApi.missed([])).cards === 0, 'preload teach.missed with nothing missed')
+    assert((await teachApi.explain({ itemId: 'itm_does_not_exist', attempt: 'x' })).notFound === true, 'preload teach.explain: unknown note → not in your notes (#416)')
+    assert(((await ipcRendererMock.invoke('teach:explain')) as { notFound?: boolean }).notFound === true, 'teach:explain tolerates a missing input')
     assert(((await ipcRendererMock.invoke('teach:missed', 'nope')) as { cards: number }).cards === 0, 'teach:missed ignores a non-list')
     delete process.env.LKV_OLLAMA_URL
     await voiceApi.setSettings({ enabled: false })
