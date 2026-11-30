@@ -70,6 +70,7 @@ function MockBrowserWindow(opts?: Record<string, unknown>) {
       on: (event: string, listener: (e: unknown, url: string) => void) => {},
       loadURL: (url: string) => {},
       loadFile: (file: string) => {},
+      executeJavaScript: async () => 1,
       openDevTools: (opts?: unknown) => {},
       /** Captures jobs:progress forwarding (#298). */
       send: (channel: string, payload?: unknown) => {

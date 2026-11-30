@@ -137,7 +137,7 @@ import { checkForUpdate, checkForUpdateOnLaunch, getUpdateSettings, setUpdateSet
 import { explainBack, teachCheck, teachMissed, teachPlan } from './teach'
 import { downloadPiperVoice, getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
 import { handleMediaRequest } from './media-protocol'
-import { keepWindowLoaded } from './window-load'
+import { hasDrawn, keepWindowLoaded } from './window-load'
 import { YOUTUBE_EMBED_FILTER, rewriteYoutubeEmbedHeaders } from './youtube-embed-headers'
 import {
   listMcpServers,
@@ -393,6 +393,12 @@ function focusMainWindow(): void {
   mainWindow.focus()
 }
 
+/** Times Electron's network service has died (#439). */
+let networkDeaths = 0
+app.on('child-process-gone', (_e, details) => {
+  if (details.serviceName === 'network.mojom.NetworkService' || details.name === 'Network Service') networkDeaths++
+})
+
 function createWindow(): void {
   const icon = resolveAppIcon()
   mainWindow = new BrowserWindow({
@@ -426,6 +432,8 @@ function createWindow(): void {
   const devUrl = process.env.VITE_DEV_SERVER_URL
   void keepWindowLoaded(win, {
     load: () => (devUrl ? win.loadURL(devUrl) : win.loadFile(path.join(__dirname, '../dist/index.html'))),
+    drawn: () => hasDrawn(win.webContents),
+    networkDeaths: () => networkDeaths,
     giveUp: async (why) => {
       const { response } = await dialog.showMessageBox(win, {
         type: 'error',
