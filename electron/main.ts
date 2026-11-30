@@ -137,6 +137,7 @@ import { checkForUpdate, checkForUpdateOnLaunch, getUpdateSettings, setUpdateSet
 import { explainBack, teachCheck, teachMissed, teachPlan } from './teach'
 import { downloadPiperVoice, getVoiceSettings, pullSpeechModel, setVoiceSettings, speak, transcribe, voiceStatus } from './voice'
 import { handleMediaRequest } from './media-protocol'
+import { keepWindowLoaded } from './window-load'
 import { YOUTUBE_EMBED_FILTER, rewriteYoutubeEmbedHeaders } from './youtube-embed-headers'
 import {
   listMcpServers,
@@ -421,12 +422,23 @@ function createWindow(): void {
     if (!isTrustedAppUrl(url)) event.preventDefault()
   })
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
-    // mainWindow.webContents.openDevTools({ mode: 'detach' })
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
-  }
+  const win = mainWindow
+  const devUrl = process.env.VITE_DEV_SERVER_URL
+  void keepWindowLoaded(win, {
+    load: () => (devUrl ? win.loadURL(devUrl) : win.loadFile(path.join(__dirname, '../dist/index.html'))),
+    giveUp: async (why) => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'error',
+        message: 'Vault couldn’t show its window',
+        detail: `The page didn’t load (${why}). Your notes are safe.`,
+        buttons: ['Try again', 'Quit'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      if (response !== 0) app.quit()
+      return response === 0
+    },
+  })
 
   // Job progress streams from the worker to the renderer (#298).
   onJobProgress((event) => {

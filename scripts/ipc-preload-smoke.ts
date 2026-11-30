@@ -60,6 +60,7 @@ let closeWindow: (() => void) | null = null
 function MockBrowserWindow(opts?: Record<string, unknown>) {
   windowsCreated++
   const instance = {
+    isDestroyed: () => false,
     isMinimized: () => windowMinimized,
     restore: () => { windowCalls.push('restore'); windowMinimized = false },
     show: () => { windowCalls.push('show') },
