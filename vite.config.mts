@@ -42,12 +42,14 @@ export default defineConfig({
     tailwindcss(),
     electron({
       main: {
-        // Two entries: the app itself and the job worker (#298), which
+        // Entries: the app itself, the job worker (#298), which
         // job-worker-client.ts spawns from dist-electron/workers/. Emitting
         // them in one lib build keeps one watcher and one app restart (#314).
         entry: {
           main: 'electron/main.ts',
           'workers/job-worker': 'electron/workers/job-worker.ts',
+          // Packaging check only (#445 stage 1).
+          'workers/speech-host': 'electron/workers/speech-host.ts',
         },
         vite: {
           build: {

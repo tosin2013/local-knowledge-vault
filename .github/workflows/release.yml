@@ -109,7 +109,20 @@ jobs:
           # 124 = still running when timeout stopped it, which is what we want.
           if [ "$code" != "124" ]; then echo "::error::packaged app exited early ($code)"; exit 1; fi
 
+      # Packaging check for the speech engine (#445 stage 1, spike branch only).
+      # `!cancelled()` so the installers still upload when this fails.
+      - name: Packaged speech check
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) bin=release/mac-arm64/Vault.app/Contents/MacOS/Vault ;;
+            Windows) bin=release/win-unpacked/Vault.exe ;;
+            *) bin=release/linux-unpacked/local-knowledge-vault ;;
+          esac
+          ELECTRON_RUN_AS_NODE=1 "$bin" scripts/packaged-speech-smoke.cjs "${{ matrix.resources }}"
+
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: vault-${{ matrix.os }}
           if-no-files-found: error
@@ -121,6 +134,39 @@ jobs:
             release/*.deb
             release/*.rpm
             release/*.snap
+
+  # Spike only (#445): the packaged Intel app on a real Intel Mac.
+  speech-intel-mac:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vault-macos-latest
+          path: mac
+      - run: |
+          uname -m
+          zip=$(ls mac/*-mac.zip | grep -v arm64)
+          ditto -x -k "$zip" app
+          ELECTRON_RUN_AS_NODE=1 app/Vault.app/Contents/MacOS/Vault scripts/packaged-speech-smoke.cjs app/Vault.app/Contents/Resources
+
+  # Spike only (#445): Vault has no arm64 Linux package, so run the host under plain Electron.
+  speech-linux-arm64:
+    needs: verify
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: ELECTRON_RUN_AS_NODE=1 npx electron scripts/packaged-speech-smoke.cjs dist-electron/workers/speech-host.js
 
   snap:
     needs: build
