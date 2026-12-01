@@ -92,7 +92,7 @@ async function main() {
   }
   // A minimal environment: no API keys reach the host.
   const env = { ELECTRON_RUN_AS_NODE: '1' }
-  for (const k of ['SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'PATH']) if (process.env[k]) env[k] = process.env[k]
+  for (const k of ['SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'PATH', 'LD_LIBRARY_PATH']) if (process.env[k]) env[k] = process.env[k]
   const run = spawnSync(process.execPath, [host, engineDir, modelDir, path.join(modelDir, 'test_wavs/0.wav')], {
     env,
     cwd: work,
