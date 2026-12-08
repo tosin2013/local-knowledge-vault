@@ -22,21 +22,33 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// electron/workers/speech-host.ts
+// ../../../../private/tmp/claude-501/-Users-tosinakinosho-workspace-local-knowledge-vault/be8e0c34-44fe-4b07-a9d2-792ab8b45fd8/scratchpad/wt445/electron/workers/speech-host.ts
 var import_module = require("module");
+var import_fs = __toESM(require("fs"));
 var import_path = __toESM(require("path"));
 function main() {
   const [engineDir, modelDir, wav] = process.argv.slice(2);
   const entry = import_path.default.join(engineDir, "sherpa-onnx-node", "sherpa-onnx.js");
   const engine = (0, import_module.createRequire)(entry)(entry);
   const started = Date.now();
+  const parakeet = import_fs.default.existsSync(import_path.default.join(modelDir, "joiner.int8.onnx"));
+  const model = parakeet ? {
+    transducer: {
+      encoder: import_path.default.join(modelDir, "encoder.int8.onnx"),
+      decoder: import_path.default.join(modelDir, "decoder.int8.onnx"),
+      joiner: import_path.default.join(modelDir, "joiner.int8.onnx")
+    },
+    modelType: "nemo_transducer"
+  } : {
+    moonshine: {
+      encoder: import_path.default.join(modelDir, "encoder_model.ort"),
+      mergedDecoder: import_path.default.join(modelDir, "decoder_model_merged.ort")
+    }
+  };
   const recognizer = new engine.OfflineRecognizer({
     featConfig: { sampleRate: 16e3, featureDim: 80 },
     modelConfig: {
-      moonshine: {
-        encoder: import_path.default.join(modelDir, "encoder_model.ort"),
-        mergedDecoder: import_path.default.join(modelDir, "decoder_model_merged.ort")
-      },
+      ...model,
       tokens: import_path.default.join(modelDir, "tokens.txt"),
       numThreads: 4,
       provider: "cpu",
@@ -55,6 +67,7 @@ function main() {
     loadMs: loaded - started,
     transcribeMs: Date.now() - loaded,
     audioSeconds: Number((wave.samples.length / wave.sampleRate).toFixed(1)),
+    model: parakeet ? "parakeet-tdt-0.6b-v2" : "moonshine-base",
     peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
     platform: `${process.platform}-${process.arch}`,
     electron: process.versions.electron ?? null

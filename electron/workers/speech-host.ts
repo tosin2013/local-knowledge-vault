@@ -10,6 +10,7 @@
  * side by side, the layout its loader looks for.
  */
 import { createRequire } from 'module'
+import fs from 'fs'
 import path from 'path'
 
 interface Recognizer {
@@ -28,13 +29,27 @@ function main(): void {
   const entry = path.join(engineDir, 'sherpa-onnx-node', 'sherpa-onnx.js')
   const engine = createRequire(entry)(entry) as Engine
   const started = Date.now()
+  // Parakeet TDT (NeMo transducer) ships encoder/decoder/joiner; otherwise the folder holds Moonshine.
+  const parakeet = fs.existsSync(path.join(modelDir, 'joiner.int8.onnx'))
+  const model = parakeet
+    ? {
+        transducer: {
+          encoder: path.join(modelDir, 'encoder.int8.onnx'),
+          decoder: path.join(modelDir, 'decoder.int8.onnx'),
+          joiner: path.join(modelDir, 'joiner.int8.onnx'),
+        },
+        modelType: 'nemo_transducer',
+      }
+    : {
+        moonshine: {
+          encoder: path.join(modelDir, 'encoder_model.ort'),
+          mergedDecoder: path.join(modelDir, 'decoder_model_merged.ort'),
+        },
+      }
   const recognizer = new engine.OfflineRecognizer({
     featConfig: { sampleRate: 16000, featureDim: 80 },
     modelConfig: {
-      moonshine: {
-        encoder: path.join(modelDir, 'encoder_model.ort'),
-        mergedDecoder: path.join(modelDir, 'decoder_model_merged.ort'),
-      },
+      ...model,
       tokens: path.join(modelDir, 'tokens.txt'),
       numThreads: 4,
       provider: 'cpu',
@@ -54,6 +69,7 @@ function main(): void {
     loadMs: loaded - started,
     transcribeMs: Date.now() - loaded,
     audioSeconds: Number((wave.samples.length / wave.sampleRate).toFixed(1)),
+    model: parakeet ? 'parakeet-tdt-0.6b-v2' : 'moonshine-base',
     peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
     platform: `${process.platform}-${process.arch}`,
     electron: process.versions.electron ?? null,

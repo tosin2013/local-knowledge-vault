@@ -29,6 +29,16 @@ const MODEL = {
   LICENSE: '6148d7574a6554b7379b633cfd4c4fe5840c3f548d13bc83e00b52dc6fa00abd',
   'test_wavs/0.wav': '148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6',
 }
+// LKV_SPEECH_MODEL=parakeet: NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0), sherpa-onnx int8 export, about 661 MB.
+// The sample WAV still comes from the Moonshine repo (pinned above).
+const PARAKEET_URL = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114'
+const PARAKEET = {
+  'encoder.int8.onnx': '92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b',
+  'decoder.int8.onnx': '4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41',
+  'joiner.int8.onnx': '77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428',
+  'tokens.txt': 'ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d',
+}
+const SPEECH_MODEL = process.env.LKV_SPEECH_MODEL || 'moonshine'
 const EXPECT = ['ask not what your country', 'ask what you can do for your country']
 const TAMPER = process.env.LKV_TAMPER || ''
 
@@ -81,10 +91,14 @@ async function main() {
     const name = `sherpa-onnx-${k}`
     unpack(await fetchPinned(`https://registry.npmjs.org/${name}/-/${name}-${VERSION}.tgz`, ENGINES[k]), path.join(engineDir, name))
   }
-  for (const [file, sha] of Object.entries(MODEL)) {
+  if (!['moonshine', 'parakeet'].includes(SPEECH_MODEL)) throw new Error(`unknown LKV_SPEECH_MODEL ${SPEECH_MODEL}`)
+  const files = SPEECH_MODEL === 'parakeet'
+    ? [...Object.entries(PARAKEET).map(([f, sha]) => [PARAKEET_URL, f, sha]), [MODEL_URL, 'test_wavs/0.wav', MODEL['test_wavs/0.wav']]]
+    : Object.entries(MODEL).map(([f, sha]) => [MODEL_URL, f, sha])
+  for (const [base, file, sha] of files) {
     const at = path.join(modelDir, file)
     fs.mkdirSync(path.dirname(at), { recursive: true })
-    fs.writeFileSync(at, await fetchPinned(`${MODEL_URL}/${file}`, sha))
+    fs.writeFileSync(at, await fetchPinned(`${base}/${file}`, sha))
   }
   if (TAMPER === 'engine') {
     const lib = path.join(engineDir, `sherpa-onnx-${key}`, 'sherpa-onnx.node')
