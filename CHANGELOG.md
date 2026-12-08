@@ -29,6 +29,10 @@ CI, but this version has not been tested by hand on Windows.
 ### Fixed
 - **Blank window at startup** (seen on macOS after the keychain prompt): Vault now tries again when its page doesn't load or stays empty, and reloads it once if the page's process dies. If that doesn't work, it shows an error with **Try again** instead of a blank window. (#439)
 
+### Platform
+- **Electron 45.6.0** (was 45.5.0 in 0.7.0-rc.1). (#448)
+- **Security:** `cross-spawn` updated to 7.1.2, fixing Windows-only command and argument injection advisories in a library Vault ships but doesn't call. (#450)
+
 ## [0.6.0] — Study a video
 
 Media chat becomes a place to study a lecture, not just ask about it: mark moments, get quizzed
