@@ -1818,8 +1818,10 @@ export interface VoiceSettings {
   enabled: boolean
   /** Read questions, hints and answers aloud (the text always stays on screen). */
   spokenReplies: boolean
-  /** Provider whose OpenAI-compatible audio routes are used (default `ollama`). */
+  /** Provider whose OpenAI-compatible audio routes are used (default `ollama`); for listening, and for speaking unless `speechProviderId` is set. */
   providerId: string
+  /** Provider for spoken replies (#455); '' or absent = the same as `providerId`. */
+  speechProviderId?: string
   /** Speech-to-text model for `/v1/audio/transcriptions`. */
   sttModel: string
   /** Text-to-speech model for `/v1/audio/speech`. */
@@ -1894,8 +1896,20 @@ export interface VoiceStatus {
   /** Running as a snap (the microphone needs the audio-record plug). */
   snap: boolean
   providers: VoiceProviderOption[]
-  /** Models a non-Ollama provider lists for this key (#453); absent when it lists none. */
+  /** Models a non-Ollama provider lists for this key (#453); absent when it lists none. For listening. */
   models?: string[]
+  /**
+   * The provider for spoken replies (#455). The fields above without `speech`
+   * describe the listening provider; `canSpeak`, `ttsHint` and `voices` describe
+   * this one. Equal to the listening provider unless the user picked another.
+   */
+  speechProviderId?: string
+  speechProviderLabel?: string
+  speechLocal?: boolean
+  speechOllama?: boolean
+  speechReachable?: boolean
+  /** Models the speaking provider lists (#455); absent when it lists none. */
+  speechModels?: string[]
   /** Likely speech models among `models`, for when the chosen ones aren't offered (#453). */
   suggested?: { sttModel?: string; ttsModel?: string }
   /** The optional local Piper voice (#415). */
