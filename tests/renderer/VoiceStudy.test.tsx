@@ -51,7 +51,7 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
 })
 
 import { MicButton } from '../../src/features/voice/MicButton'
-import { VoiceSettings } from '../../src/features/voice/VoiceSettings'
+import { VoiceSettings, voiceLabel } from '../../src/features/voice/VoiceSettings'
 import { TalkView } from '../../src/features/voice/TalkView'
 import { StudySession } from '../../src/features/study/StudySession'
 import { chooseVoiceProvider, loadVoice, refreshVoiceStatus, resetVoiceStore, updateVoiceSettings } from '../../src/features/voice/useVoice'
@@ -125,6 +125,39 @@ describe('voice store (#413)', () => {
     expect(lkv.voice.setSettings).toHaveBeenCalledTimes(1)
   })
 
+  it('a separate speaking provider gets its own model (#455)', async () => {
+    const lkv = voiceOn(
+      makeVoiceStatus({
+        providerId: 'gw',
+        ollama: false,
+        canTranscribe: true,
+        canSpeak: false,
+        models: ['whisper-small'],
+        speechProviderId: 'kok',
+        speechOllama: false,
+        speechModels: ['kokoro'],
+        suggested: { ttsModel: 'kokoro' },
+      })
+    )
+    await loadVoice()
+    await chooseVoiceProvider('kok', false, 'speak')
+    expect(lkv.voice.setSettings).toHaveBeenCalledWith({ speechProviderId: 'kok' })
+    expect(lkv.voice.setSettings).toHaveBeenCalledWith({ ttsModel: 'kokoro' })
+    expect(lkv.voice.setSettings).not.toHaveBeenCalledWith(expect.objectContaining({ sttModel: expect.anything() }))
+    await chooseVoiceProvider('ollama', true, 'speak')
+    expect(lkv.voice.setSettings).toHaveBeenLastCalledWith({ speechProviderId: 'ollama', ttsModel: 'phonon' })
+    await chooseVoiceProvider('', false, 'speak')
+    expect(lkv.voice.setSettings).toHaveBeenLastCalledWith({ speechProviderId: '' })
+  })
+
+  it('with a separate speaking provider, listening on Ollama keeps the speech model (#455)', async () => {
+    const lkv = voiceOn()
+    lkv.voice.getSettings.mockResolvedValue({ ...VOICE_SETTINGS, enabled: true, speechProviderId: 'kok', ttsModel: 'kokoro' })
+    await loadVoice()
+    await chooseVoiceProvider('ollama', true, 'listen')
+    expect(lkv.voice.setSettings).toHaveBeenLastCalledWith({ providerId: 'ollama', sttModel: 'lfm3-audio' })
+  })
+
   it('copes without the voice API or with a failing load', async () => {
     const lkv = lkvMock()
     lkv.voice.getSettings.mockRejectedValue(new Error('x'))
@@ -188,7 +221,7 @@ describe('VoiceSettings (#413)', () => {
     fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Voice' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Ollama · Zoey' }))
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ output: 'provider', voice: 'Zoey' }))
-    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Speech provider' }))
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Listening provider' }))
     expect(await screen.findByRole('option', { name: /OpenAI \(cloud: your audio leaves this computer\)/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('option', { name: /OpenAI/ }))
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ providerId: 'openai' }))
@@ -237,9 +270,68 @@ describe('VoiceSettings (#413)', () => {
     fireEvent.change(tts, { target: { value: 'my-voice-model' } })
     fireEvent.blur(tts)
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ ttsModel: 'my-voice-model' }))
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Speech provider' }))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Listening provider' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Ollama' }))
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ providerId: 'ollama', sttModel: 'lfm3-audio', ttsModel: 'phonon' }))
+  })
+
+  it('picks a speaking provider and warns per direction (#455)', async () => {
+    const lkv = voiceOn(
+      makeVoiceStatus({
+        providerId: 'gw',
+        providerLabel: 'Whisper gateway',
+        local: false,
+        ollama: false,
+        models: ['whisper-small'],
+        speechProviderId: 'kok',
+        speechProviderLabel: 'Kokoro',
+        speechLocal: true,
+        speechOllama: false,
+        speechModels: ['kokoro', 'whisper-x'],
+        canSpeak: true,
+        voices: ['af_heart', 'bf_emma'],
+        providers: [
+          { id: 'ollama', label: 'Ollama', local: true, ollama: true },
+          { id: 'gw', label: 'Whisper gateway', local: false, ollama: false },
+          { id: 'kok', label: 'Kokoro', local: true, ollama: false },
+          { id: 'cloudtts', label: 'Cloud TTS', local: false, ollama: false },
+        ],
+      })
+    )
+    lkv.voice.getSettings.mockResolvedValue({ ...VOICE_SETTINGS, enabled: true, providerId: 'gw', speechProviderId: 'kok', ttsModel: 'kokoro' })
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Whisper gateway is a cloud provider, so your recordings are sent to it.')).toBeInTheDocument()
+    expect(screen.queryByText(/Kokoro is a cloud provider/)).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Voice' })).toHaveTextContent('Kokoro · default voice')
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Voice' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Kokoro · bf_emma (British English, female)' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ output: 'provider', voice: 'bf_emma' }))
+    expect(voiceLabel('am_adam')).toBe('am_adam (American English, male)')
+    expect(voiceLabel('Zoey')).toBe('Zoey')
+    const tts = screen.getByRole('combobox', { name: 'Speech model (spoken replies)' })
+    fireEvent.mouseDown(tts)
+    expect(await screen.findByRole('option', { name: 'kokoro' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'whisper-x' })).toBeNull()
+    fireEvent.blur(tts)
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Speaking provider' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Cloud TTS \(cloud: replies are sent to it\)/ }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ speechProviderId: 'cloudtts' }))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Speaking provider' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Same as listening' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ speechProviderId: '' }))
+  })
+
+  it('warns when a separate speaking provider is in the cloud (#455)', async () => {
+    voiceOn(
+      makeVoiceStatus({
+        speechProviderId: 'cloudtts',
+        speechProviderLabel: 'Cloud TTS',
+        speechLocal: false,
+        speechOllama: false,
+      })
+    )
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Cloud TTS is a cloud provider, so Vault’s replies are sent to it.')).toBeInTheDocument()
   })
 
   it('hides the model fields for Ollama (#453)', async () => {

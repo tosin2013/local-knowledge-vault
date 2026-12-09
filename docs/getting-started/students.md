@@ -102,9 +102,12 @@ currently runs `phonon` on Apple Silicon Macs) and your computer's built-in voic
 one under **Voice** and click **Test voice**.
 
 No Ollama? Add another OpenAI-compatible provider that serves speech (for example a Whisper server) in
-**Settings → AI providers**, pick it as the **Speech provider**, and choose its **Speech-to-text model**
-(such as `whisper-small`). If it has no speech model, replies use your computer's voices. Your
-recordings then go to that provider.
+**Settings → AI providers**, pick it as the **Listening provider**, and choose its **Speech-to-text model**
+(such as `whisper-small`). If it has no speech model, replies use your computer's voices, or pick
+another **Speaking provider** that has one (for example a Kokoro server on your computer) and choose
+its **Speech model**. Your recordings go to the listening provider, and Vault's replies to the
+speaking provider. To run Kokoro on your computer with Docker or Podman, see
+[Voice: speech servers](../providers.md#voice-speech-servers).
 
 - **Study → Talk it through:** click **Start talking** and talk about your notes. Ask Vault to
   explain something, then answer its check questions. A two-second pause ends your turn, and you can talk over

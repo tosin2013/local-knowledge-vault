@@ -24,6 +24,24 @@ import { chooseVoiceProvider, useVoice } from './useVoice'
 const SPEECH_IN = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
 const SPEECH_OUT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
 
+const KOKORO_LANG: Record<string, string> = {
+  a: 'American English',
+  b: 'British English',
+  e: 'Spanish',
+  f: 'French',
+  h: 'Hindi',
+  i: 'Italian',
+  j: 'Japanese',
+  p: 'Portuguese',
+  z: 'Chinese',
+}
+
+/** "af_heart" → "af_heart (American English, female)": Kokoro names say the accent and voice (#455). */
+export function voiceLabel(name: string): string {
+  const m = /^([abefhijpz])([fm])_/.exec(name)
+  return m ? `${name} (${KOKORO_LANG[m[1]]}, ${m[2] === 'f' ? 'female' : 'male'})` : name
+}
+
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
 /** Megabytes, rounded, for download sizes. */
@@ -102,6 +120,12 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
 
   if (!window.lkv?.voice) return null
   const { settings, status } = voice
+  const isOllama = (id: string) => status?.providers.find((p) => p.id === id)?.ollama ?? id === 'ollama'
+  // Listening and speaking may use different providers (#455).
+  const splitProviders = !!status?.speechProviderId && status.speechProviderId !== status.providerId
+  const speechLabel = status?.speechProviderLabel ?? status?.providerLabel ?? 'Provider'
+  const speechOllama = status?.speechOllama ?? status?.ollama ?? false
+  const speechModels = status?.speechModels ?? (splitProviders ? [] : (status?.models ?? []))
 
   const downloadPiper = async (voiceId: string) => {
     const key = `piper:${voiceId}`
@@ -130,8 +154,8 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
   const piperVoices = (piper?.voices ?? []).filter((v) => v.installed && piper?.engineInstalled)
   const providerVoices = status?.canSpeak ? status.voices : []
   const options: { key: string; label: string }[] = [
-    ...(status?.canSpeak ? [{ key: voiceKey('provider', ''), label: `${status.providerLabel} · default voice` }] : []),
-    ...providerVoices.map((v) => ({ key: voiceKey('provider', v), label: `${status!.providerLabel} · ${v}` })),
+    ...(status?.canSpeak ? [{ key: voiceKey('provider', ''), label: `${speechLabel} · default voice` }] : []),
+    ...providerVoices.map((v) => ({ key: voiceKey('provider', v), label: `${speechLabel} · ${voiceLabel(v)}` })),
     ...piperVoices.map((v) => ({ key: voiceKey('piper', v.id), label: `Piper · ${v.label}` })),
     { key: voiceKey('system', ''), label: 'This computer · default voice' },
     ...systemVoices.map((v) => ({ key: voiceKey('system', v), label: `This computer · ${v}` })),
@@ -143,7 +167,7 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
     : voiceKey(status?.canSpeak ? settings.output : 'system', settings.output === 'system' || status?.canSpeak ? settings.voice : '')
   if (!options.some((o) => o.key === current)) {
     // A saved voice the list doesn't offer (yet): keep it visible rather than silently swap it.
-    options.push({ key: current, label: `${current.startsWith('provider') ? status?.providerLabel ?? 'Provider' : 'This computer'} · ${settings.voice || 'default voice'}` })
+    options.push({ key: current, label: `${current.startsWith('provider') ? speechLabel : 'This computer'} · ${settings.voice || 'default voice'}` })
   }
 
   const pullRow = (model: string) => {
@@ -183,7 +207,7 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
     <Box sx={{ mt: 1.5 }} data-testid="piper-voice">
       <Typography variant="body2">Local voice (Piper, optional)</Typography>
       <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
-        A natural voice that runs on this computer, used when {s.providerLabel} can’t speak.
+        A natural voice that runs on this computer, used when {s.speechProviderLabel ?? s.providerLabel} can’t speak.
         Nothing downloads until you press the button.
       </Typography>
       {!p.supported ? (
@@ -269,15 +293,14 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
           />
           {(status?.providers.length ?? 0) > 1 && (
             <FormControl size="small" sx={{ maxWidth: 360 }}>
-              <InputLabel id="voice-provider-label">Speech provider</InputLabel>
+              <InputLabel id="voice-provider-label">Listening provider</InputLabel>
               <Select
                 labelId="voice-provider-label"
-                label="Speech provider"
+                label="Listening provider"
                 value={settings.providerId}
                 onChange={(e) => {
                   const id = String(e.target.value)
-                  const opt = status!.providers.find((p) => p.id === id)
-                  void chooseVoiceProvider(id, opt?.ollama ?? id === 'ollama')
+                  void chooseVoiceProvider(id, isOllama(id), 'listen')
                 }}
               >
                 {status!.providers.map((p) => (
@@ -289,26 +312,55 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
               </Select>
             </FormControl>
           )}
+          {status && !status.ollama && (
+            <ModelField
+              label="Speech-to-text model"
+              value={settings.sttModel}
+              options={(status.models ?? []).filter((m) => !SPEECH_OUT.test(m))}
+              onCommit={(sttModel) => void voice.update({ sttModel })}
+            />
+          )}
+          {(status?.providers.length ?? 0) > 1 && (
+            <FormControl size="small" sx={{ maxWidth: 360 }}>
+              <InputLabel id="voice-speech-provider-label" shrink>
+                Speaking provider
+              </InputLabel>
+              <Select
+                labelId="voice-speech-provider-label"
+                label="Speaking provider"
+                notched
+                value={settings.speechProviderId ?? ''}
+                displayEmpty
+                onChange={(e) => {
+                  const id = String(e.target.value)
+                  void chooseVoiceProvider(id, !!id && isOllama(id), 'speak')
+                }}
+              >
+                <MenuItem value="">Same as listening</MenuItem>
+                {status!.providers.map((p) => (
+                  <MenuItem key={p.id} value={p.id}>
+                    {p.label}
+                    {p.local ? '' : ' (cloud: replies are sent to it)'}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          {status && !speechOllama && (
+            <ModelField
+              label="Speech model (spoken replies)"
+              value={settings.ttsModel}
+              options={speechModels.filter((m) => !SPEECH_IN.test(m))}
+              onCommit={(ttsModel) => void voice.update({ ttsModel })}
+            />
+          )}
           {status && !status.local && (
             <Alert severity="warning">
-              {status.providerLabel} is a cloud provider, so your recordings and Vault’s replies are sent to it.
+              {status.providerLabel} is a cloud provider, so your recordings{splitProviders ? '' : ' and Vault’s replies'} are sent to it.
             </Alert>
           )}
-          {status && !status.ollama && (
-            <Stack spacing={1} data-testid="voice-models">
-              <ModelField
-                label="Speech-to-text model"
-                value={settings.sttModel}
-                options={(status.models ?? []).filter((m) => !SPEECH_OUT.test(m))}
-                onCommit={(sttModel) => void voice.update({ sttModel })}
-              />
-              <ModelField
-                label="Speech model (spoken replies)"
-                value={settings.ttsModel}
-                options={(status.models ?? []).filter((m) => !SPEECH_IN.test(m))}
-                onCommit={(ttsModel) => void voice.update({ ttsModel })}
-              />
-            </Stack>
+          {status && splitProviders && status.speechLocal === false && (
+            <Alert severity="warning">{speechLabel} is a cloud provider, so Vault’s replies are sent to it.</Alert>
           )}
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <FormControl size="small" sx={{ minWidth: 260 }}>
@@ -362,7 +414,7 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
                   {status.ttsHint}
                 </Typography>
               )}
-              {status.ollama && status.reachable && !status.canSpeak && pullRow(status.ttsModel)}
+              {speechOllama && (status.speechReachable ?? status.reachable) && !status.canSpeak && pullRow(status.ttsModel)}
               {piper && piperSection(piper, status)}
               {status.snap && (
                 <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>

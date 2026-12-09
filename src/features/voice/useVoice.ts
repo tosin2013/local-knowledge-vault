@@ -17,6 +17,7 @@ export const VOICE_DEFAULTS: VoiceSettings = {
   enabled: false,
   spokenReplies: true,
   providerId: 'ollama',
+  speechProviderId: '',
   sttModel: 'lfm3-audio',
   ttsModel: 'phonon',
   output: 'provider',
@@ -82,7 +83,7 @@ export async function updateVoiceSettings(patch: Partial<VoiceSettings>): Promis
   try {
     const saved = await api.setSettings(patch)
     emit({ settings: saved })
-    const needsStatus = 'providerId' in patch || 'sttModel' in patch || 'ttsModel' in patch || 'piperVoice' in patch || (patch.enabled && !state.status)
+    const needsStatus = 'providerId' in patch || 'speechProviderId' in patch || 'sttModel' in patch || 'ttsModel' in patch || 'piperVoice' in patch || (patch.enabled && !state.status)
     if (needsStatus) await refreshVoiceStatus()
     return saved
   } catch {
@@ -91,21 +92,34 @@ export async function updateVoiceSettings(patch: Partial<VoiceSettings>): Promis
 }
 
 /**
- * Switch the speech provider (#453). Ollama gets its own models back; another
- * provider keeps the current models if it offers them, else takes the likely
- * speech models from its list (a `whisper-…` model for listening, say).
+ * Switch the listening provider, or the speaking one (#453, #455). Ollama gets
+ * its own models back; another provider keeps the current models if it offers
+ * them, else takes the likely speech models from its list (`whisper-…` to
+ * listen, `kokoro` or `tts-…` to speak). With no separate speaking provider,
+ * the listening provider speaks too, so both models follow it.
  */
-export async function chooseVoiceProvider(providerId: string, ollama: boolean): Promise<void> {
-  if (ollama) {
-    await updateVoiceSettings({ providerId, sttModel: VOICE_DEFAULTS.sttModel, ttsModel: VOICE_DEFAULTS.ttsModel })
+export async function chooseVoiceProvider(providerId: string, ollama: boolean, direction: 'listen' | 'speak' = 'listen'): Promise<void> {
+  const shared = !state.settings.speechProviderId
+  if (direction === 'speak') {
+    // '' means "same as listening".
+    if (ollama) await updateVoiceSettings({ speechProviderId: providerId, ttsModel: VOICE_DEFAULTS.ttsModel })
+    else await updateVoiceSettings({ speechProviderId: providerId })
+    if (ollama || !providerId) return
+  } else if (ollama) {
+    await updateVoiceSettings({ providerId, sttModel: VOICE_DEFAULTS.sttModel, ...(shared ? { ttsModel: VOICE_DEFAULTS.ttsModel } : {}) })
     return
+  } else {
+    await updateVoiceSettings({ providerId })
   }
-  await updateVoiceSettings({ providerId })
   const st = state.status
-  if (!st || st.providerId !== providerId || !st.models?.length) return
+  if (!st) return
   const patch: Partial<VoiceSettings> = {}
-  if (!st.canTranscribe && st.suggested?.sttModel) patch.sttModel = st.suggested.sttModel
-  if (!st.canSpeak && st.suggested?.ttsModel) patch.ttsModel = st.suggested.ttsModel
+  if (direction === 'listen' && st.providerId === providerId && st.models?.length && !st.canTranscribe && st.suggested?.sttModel) {
+    patch.sttModel = st.suggested.sttModel
+  }
+  const speaksHere = direction === 'speak' || shared
+  const speechModels = st.speechModels ?? (shared ? st.models : undefined)
+  if (speaksHere && speechModels?.length && !st.canSpeak && st.suggested?.ttsModel) patch.ttsModel = st.suggested.ttsModel
   if (Object.keys(patch).length) await updateVoiceSettings(patch)
 }
 

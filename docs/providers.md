@@ -76,6 +76,59 @@ Go to Advanced → AI providers → **Add provider**:
    (for example `HTTP 401: Invalid API key`).
 4. Click **Save**. The provider appears in the list with an enable switch. Local servers go in the local section.
 
+A Custom provider counts as local only when its address is on this computer or your own network
+(`localhost`, `.local`, `192.168.…`, `10.…` and similar). Anything else is treated as cloud.
+
+## Voice: speech servers
+
+Voice study (Settings → AI providers → Voice) has a **Listening provider** (speech to text) and a
+**Speaking provider** (spoken replies). Both default to Ollama (`lfm3-audio` and `phonon`). Any
+OpenAI-compatible server with `/v1/audio/transcriptions` or `/v1/audio/speech` works too. Pick it
+in Settings → Voice, then choose its **Speech-to-text model** or **Speech model**; Vault suggests
+one from the server's model list.
+
+### A natural voice without Ollama: Kokoro in Docker or Podman
+
+[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (Apache-2.0) runs the Kokoro-82M voice
+model behind an OpenAI-compatible speech API, on your own computer. The CPU image works on Apple
+Silicon and Intel/AMD (arm64 and amd64) and is about 4.5 GB.
+
+```bash
+# Docker
+docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+
+# Podman
+podman run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+```
+
+With an NVIDIA GPU on Linux, use `ghcr.io/remsky/kokoro-fastapi-gpu:latest` and add `--gpus all`
+(Docker) or `--device nvidia.com/gpu=all` (Podman with the NVIDIA container toolkit). On a Mac use
+the CPU image: containers can't use the Apple GPU. For a setup that shouldn't change under you,
+use a release tag instead of `latest`.
+
+Check it's up (the first start can take a minute):
+
+```bash
+curl http://localhost:8880/v1/models    # lists kokoro, tts-1, …
+```
+
+Then in Vault:
+
+1. Settings → AI providers → **Add provider** → **Custom (OpenAI-compatible)**, base URL
+   `http://localhost:8880/v1`, no API key. It's saved as a local provider.
+2. Settings → Voice → **Speaking provider** → your Kokoro provider. The **Speech model** becomes
+   `kokoro`.
+3. Pick a voice in the **Voice** list and click **Test voice**. Vault lists Kokoro's voices with
+   their accent and gender, for example `af_heart (American English, female)` (Kokoro's default)
+   or `bm_george (British English, male)`.
+
+The **Listening provider** stays separate: Ollama, or a Whisper server such as a gateway that
+serves `whisper-small` (pick its **Speech-to-text model**). Your recordings go to the listening
+provider and Vault's replies to the speaking provider; Settings warns about each one that's in
+the cloud.
+
+Stop or remove Kokoro with `docker stop kokoro` / `docker rm kokoro` (or `podman …`).
+
 ## Where keys live
 
 - Keys are **write-only** in the UI. The renderer only ever sees `hasKey` / `keySource`.

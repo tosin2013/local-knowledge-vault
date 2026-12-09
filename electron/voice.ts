@@ -34,6 +34,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   enabled: false,
   spokenReplies: true,
   providerId: 'ollama',
+  speechProviderId: '',
   sttModel: DEFAULT_STT_MODEL,
   ttsModel: DEFAULT_TTS_MODEL,
   output: 'provider',
@@ -82,6 +83,8 @@ export function sanitizeVoiceSettings(raw: Partial<VoiceSettings> | null | undef
     enabled: typeof r.enabled === 'boolean' ? r.enabled : base.enabled,
     spokenReplies: typeof r.spokenReplies === 'boolean' ? r.spokenReplies : base.spokenReplies,
     providerId,
+    speechProviderId:
+      typeof r.speechProviderId === 'string' ? r.speechProviderId.trim().slice(0, 200) : (base.speechProviderId ?? ''),
     sttModel: cleanModel(r.sttModel, base.sttModel),
     ttsModel,
     output: r.output === 'system' || r.output === 'provider' || r.output === 'piper' ? r.output : base.output,
@@ -107,6 +110,11 @@ export function setVoiceSettings(patch: Partial<VoiceSettings>): VoiceSettings {
   const next = sanitizeVoiceSettings(patch, getVoiceSettings())
   fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2), 'utf8')
   return next
+}
+
+/** The provider for spoken replies (#455): `speechProviderId`, else the listening provider. */
+export function speakingProviderId(s: Pick<VoiceSettings, 'providerId' | 'speechProviderId'>): string {
+  return s.speechProviderId || s.providerId
 }
 
 /* ---- Provider resolution ---- */
@@ -180,7 +188,7 @@ export function hasModel(installed: string[], model: string): boolean {
  * provider and model (#415). `speak` skips straight to Piper when it couldn't.
  */
 const providerSpeaks = new Map<string, boolean>()
-const speaksKey = (s: Pick<VoiceSettings, 'providerId' | 'ttsModel'>) => `${s.providerId}\n${s.ttsModel}`
+const speaksKey = (s: Pick<VoiceSettings, 'providerId' | 'speechProviderId' | 'ttsModel'>) => `${speakingProviderId(s)}\n${s.ttsModel}`
 
 /** Tests: forget what the last status checks found. */
 export function resetVoiceStatusCache(): void {
@@ -188,7 +196,7 @@ export function resetVoiceStatusCache(): void {
 }
 
 export async function voiceStatus(settings: VoiceSettings = getVoiceSettings(), deps: VoiceDeps = {}): Promise<VoiceStatus> {
-  const status = await providerStatus(settings, deps)
+  const status = await combinedStatus(settings, deps)
   providerSpeaks.set(speaksKey(settings), status.canSpeak)
   const piper = piperStatus(settings.piperVoice ?? '', deps.piper)
   const piperLabel = piper.voices.find((v) => v.id === piper.voice)?.label
@@ -196,6 +204,31 @@ export async function voiceStatus(settings: VoiceSettings = getVoiceSettings(), 
     return { ...status, piper, ttsHint: `Spoken replies use the Piper voice ${piperLabel}, on this computer.` }
   }
   return { ...status, piper }
+}
+
+/**
+ * Listening and speaking can use different providers (#455). Each is checked on
+ * its own; listening fields come from the first, speaking fields from the second.
+ */
+async function combinedStatus(settings: VoiceSettings, deps: VoiceDeps): Promise<VoiceStatus> {
+  const listen = await providerStatus(settings, deps)
+  const speakId = speakingProviderId(settings)
+  const spk = speakId === settings.providerId ? listen : await providerStatus({ ...settings, providerId: speakId }, deps)
+  const { ttsHint: _listenTtsHint, suggested: listenSuggested, ...rest } = listen
+  const suggested = { ...(listenSuggested?.sttModel ? { sttModel: listenSuggested.sttModel } : {}), ...(spk.suggested?.ttsModel ? { ttsModel: spk.suggested.ttsModel } : {}) }
+  return {
+    ...rest,
+    canSpeak: spk.canSpeak,
+    voices: spk.voices,
+    ...(spk.ttsHint ? { ttsHint: spk.ttsHint } : {}),
+    ...(Object.keys(suggested).length ? { suggested } : {}),
+    speechProviderId: speakId,
+    speechProviderLabel: spk.providerLabel,
+    speechLocal: spk.local,
+    speechOllama: spk.ollama,
+    speechReachable: spk.reachable,
+    ...(spk.models ? { speechModels: spk.models } : {}),
+  }
 }
 
 async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise<VoiceStatus> {
@@ -273,11 +306,14 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
   const canTranscribe = hasModel(models, settings.sttModel) && !isSpeechOutputModel(settings.sttModel)
   const canSpeak = hasModel(models, settings.ttsModel) && !isSpeechInputModel(settings.ttsModel)
   const some = models.slice(0, 8).join(', ') + (models.length > 8 ? ', …' : '')
+  // Kokoro-FastAPI and similar servers list their voices; Ollama's come from /api/show above.
+  const voices = canSpeak ? await openAIVoices(target, fetchImpl, ms) : []
   return {
     ...base,
     reachable: true,
     canTranscribe,
     canSpeak,
+    voices,
     models,
     suggested: suggestSpeechModels(models),
     ...(canTranscribe
@@ -294,6 +330,33 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
             ? `${settings.ttsModel} only listens, so spoken replies use your computer’s voices. Choose a speech model below if ${target.label} has one.`
             : `${target.label} doesn’t offer ${settings.ttsModel}, so spoken replies use your computer’s voices. Choose its speech model below if it has one.`,
         }),
+  }
+}
+
+/**
+ * Voice names from `GET /v1/audio/voices` (Kokoro-FastAPI: `{ voices: [{ id, name }] }`;
+ * plain lists of strings work too). Empty when the server has no such route.
+ */
+export async function openAIVoices(t: AudioTarget, fetchImpl: FetchLike = fetch, ms = STATUS_TIMEOUT_MS): Promise<string[]> {
+  try {
+    const res = await timed(fetchImpl, joinUrl(t.apiBase, '/audio/voices'), { headers: authHeaders(t) }, ms)
+    if (!res.ok) return []
+    const body = (await res.json()) as unknown
+    const raw = Array.isArray(body) ? body : body && typeof body === 'object' && Array.isArray((body as { voices?: unknown }).voices) ? (body as { voices: unknown[] }).voices : []
+    const names = raw
+      .map((v) => {
+        if (typeof v === 'string') return v
+        if (v && typeof v === 'object') {
+          const o = v as { id?: unknown; name?: unknown }
+          return typeof o.id === 'string' ? o.id : typeof o.name === 'string' ? o.name : ''
+        }
+        return ''
+      })
+      .map((s) => s.trim())
+      .filter((s) => s && s.length <= 200 && !/\s/.test(s))
+    return [...new Set(names)].slice(0, 200)
+  } catch {
+    return []
   }
 }
 
@@ -329,7 +392,9 @@ export function isSpeechOutputModel(model: string): boolean {
  */
 export function suggestSpeechModels(models: string[]): { sttModel?: string; ttsModel?: string } {
   const sttModel = models.find((m) => STT_HINT.test(m))
-  const ttsModel = models.find((m) => TTS_HINT.test(m) && !STT_HINT.test(m) && !isNonCommercialSpeechModel(m))
+  const voices = models.filter((m) => TTS_HINT.test(m) && !STT_HINT.test(m) && !isNonCommercialSpeechModel(m))
+  // A named voice model (Kokoro-FastAPI also lists `tts-1` aliases first) reads better in Settings.
+  const ttsModel = voices.find((m) => /kokoro|phonon/i.test(m)) ?? voices[0]
   return { ...(sttModel ? { sttModel } : {}), ...(ttsModel ? { ttsModel } : {}) }
 }
 
@@ -530,8 +595,8 @@ async function speakWithProvider(text: string, settings: VoiceSettings, deps: Vo
   if (isNonCommercialSpeechModel(settings.ttsModel)) {
     return { ok: false, error: 'The 40M speech models are licensed for non-commercial use only. Use phonon.' }
   }
-  const target = resolveAudioTarget(settings.providerId)
-  if (!target) return { ok: false, error: 'No speech provider is set up. Pick one in Settings → Voice.' }
+  const target = resolveAudioTarget(speakingProviderId(settings))
+  if (!target) return { ok: false, error: 'No speaking provider is set up. Pick one in Settings → Voice.' }
   const wavs: Uint8Array[] = []
   try {
     for (const input of chunks) {
@@ -598,7 +663,8 @@ export async function pullSpeechModel(
   }
   if (name !== settings.sttModel && name !== settings.ttsModel) return fail('Only the speech models in Settings → Voice can be downloaded here.')
   if (isNonCommercialSpeechModel(name)) return fail('The 40M speech models are licensed for non-commercial use only. Use phonon.')
-  const target = resolveAudioTarget(settings.providerId)
+  // The speech model comes from the speaking provider (#455); the speech-to-text model from the listening one.
+  const target = resolveAudioTarget(name === settings.sttModel ? settings.providerId : speakingProviderId(settings))
   if (!target?.ollama) return fail('Downloading models works with Ollama only.')
   try {
     const res = await (deps.fetchImpl ?? fetch)(joinUrl(target.baseUrl, '/api/pull'), {
