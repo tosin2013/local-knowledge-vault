@@ -24,6 +24,24 @@ import { chooseVoiceProvider, useVoice } from './useVoice'
 const SPEECH_IN = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
 const SPEECH_OUT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
 
+const KOKORO_LANG: Record<string, string> = {
+  a: 'American English',
+  b: 'British English',
+  e: 'Spanish',
+  f: 'French',
+  h: 'Hindi',
+  i: 'Italian',
+  j: 'Japanese',
+  p: 'Portuguese',
+  z: 'Chinese',
+}
+
+/** "af_heart" → "af_heart (American English, female)": Kokoro names say the accent and voice (#455). */
+export function voiceLabel(name: string): string {
+  const m = /^([abefhijpz])([fm])_/.exec(name)
+  return m ? `${name} (${KOKORO_LANG[m[1]]}, ${m[2] === 'f' ? 'female' : 'male'})` : name
+}
+
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
 /** Megabytes, rounded, for download sizes. */
@@ -137,7 +155,7 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
   const providerVoices = status?.canSpeak ? status.voices : []
   const options: { key: string; label: string }[] = [
     ...(status?.canSpeak ? [{ key: voiceKey('provider', ''), label: `${speechLabel} · default voice` }] : []),
-    ...providerVoices.map((v) => ({ key: voiceKey('provider', v), label: `${speechLabel} · ${v}` })),
+    ...providerVoices.map((v) => ({ key: voiceKey('provider', v), label: `${speechLabel} · ${voiceLabel(v)}` })),
     ...piperVoices.map((v) => ({ key: voiceKey('piper', v.id), label: `Piper · ${v.label}` })),
     { key: voiceKey('system', ''), label: 'This computer · default voice' },
     ...systemVoices.map((v) => ({ key: voiceKey('system', v), label: `This computer · ${v}` })),

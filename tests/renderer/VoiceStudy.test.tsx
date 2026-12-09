@@ -51,7 +51,7 @@ vi.mock('../../src/features/voice/audio', async (orig) => {
 })
 
 import { MicButton } from '../../src/features/voice/MicButton'
-import { VoiceSettings } from '../../src/features/voice/VoiceSettings'
+import { VoiceSettings, voiceLabel } from '../../src/features/voice/VoiceSettings'
 import { TalkView } from '../../src/features/voice/TalkView'
 import { StudySession } from '../../src/features/study/StudySession'
 import { chooseVoiceProvider, loadVoice, refreshVoiceStatus, resetVoiceStore, updateVoiceSettings } from '../../src/features/voice/useVoice'
@@ -289,6 +289,7 @@ describe('VoiceSettings (#413)', () => {
         speechOllama: false,
         speechModels: ['kokoro', 'whisper-x'],
         canSpeak: true,
+        voices: ['af_heart', 'bf_emma'],
         providers: [
           { id: 'ollama', label: 'Ollama', local: true, ollama: true },
           { id: 'gw', label: 'Whisper gateway', local: false, ollama: false },
@@ -302,6 +303,11 @@ describe('VoiceSettings (#413)', () => {
     expect(await screen.findByText('Whisper gateway is a cloud provider, so your recordings are sent to it.')).toBeInTheDocument()
     expect(screen.queryByText(/Kokoro is a cloud provider/)).toBeNull()
     expect(screen.getByRole('combobox', { name: 'Voice' })).toHaveTextContent('Kokoro · default voice')
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Voice' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Kokoro · bf_emma (British English, female)' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ output: 'provider', voice: 'bf_emma' }))
+    expect(voiceLabel('am_adam')).toBe('am_adam (American English, male)')
+    expect(voiceLabel('Zoey')).toBe('Zoey')
     const tts = screen.getByRole('combobox', { name: 'Speech model (spoken replies)' })
     fireEvent.mouseDown(tts)
     expect(await screen.findByRole('option', { name: 'kokoro' })).toBeInTheDocument()

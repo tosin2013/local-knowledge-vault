@@ -306,11 +306,14 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
   const canTranscribe = hasModel(models, settings.sttModel) && !isSpeechOutputModel(settings.sttModel)
   const canSpeak = hasModel(models, settings.ttsModel) && !isSpeechInputModel(settings.ttsModel)
   const some = models.slice(0, 8).join(', ') + (models.length > 8 ? ', …' : '')
+  // Kokoro-FastAPI and similar servers list their voices; Ollama's come from /api/show above.
+  const voices = canSpeak ? await openAIVoices(target, fetchImpl, ms) : []
   return {
     ...base,
     reachable: true,
     canTranscribe,
     canSpeak,
+    voices,
     models,
     suggested: suggestSpeechModels(models),
     ...(canTranscribe
@@ -327,6 +330,33 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
             ? `${settings.ttsModel} only listens, so spoken replies use your computer’s voices. Choose a speech model below if ${target.label} has one.`
             : `${target.label} doesn’t offer ${settings.ttsModel}, so spoken replies use your computer’s voices. Choose its speech model below if it has one.`,
         }),
+  }
+}
+
+/**
+ * Voice names from `GET /v1/audio/voices` (Kokoro-FastAPI: `{ voices: [{ id, name }] }`;
+ * plain lists of strings work too). Empty when the server has no such route.
+ */
+export async function openAIVoices(t: AudioTarget, fetchImpl: FetchLike = fetch, ms = STATUS_TIMEOUT_MS): Promise<string[]> {
+  try {
+    const res = await timed(fetchImpl, joinUrl(t.apiBase, '/audio/voices'), { headers: authHeaders(t) }, ms)
+    if (!res.ok) return []
+    const body = (await res.json()) as unknown
+    const raw = Array.isArray(body) ? body : body && typeof body === 'object' && Array.isArray((body as { voices?: unknown }).voices) ? (body as { voices: unknown[] }).voices : []
+    const names = raw
+      .map((v) => {
+        if (typeof v === 'string') return v
+        if (v && typeof v === 'object') {
+          const o = v as { id?: unknown; name?: unknown }
+          return typeof o.id === 'string' ? o.id : typeof o.name === 'string' ? o.name : ''
+        }
+        return ''
+      })
+      .map((s) => s.trim())
+      .filter((s) => s && s.length <= 200 && !/\s/.test(s))
+    return [...new Set(names)].slice(0, 200)
+  } catch {
+    return []
   }
 }
 

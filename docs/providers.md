@@ -118,8 +118,9 @@ Then in Vault:
    `http://localhost:8880/v1`, no API key. It's saved as a local provider.
 2. Settings → Voice → **Speaking provider** → your Kokoro provider. The **Speech model** becomes
    `kokoro`.
-3. Click **Test voice**. Kokoro uses its default voice (`af_heart`); set `DEFAULT_VOICE` on the
-   container (`-e DEFAULT_VOICE=…`) for another.
+3. Pick a voice in the **Voice** list and click **Test voice**. Vault lists Kokoro's voices with
+   their accent and gender, for example `af_heart (American English, female)` (Kokoro's default)
+   or `bm_george (British English, male)`.
 
 The **Listening provider** stays separate: Ollama, or a Whisper server such as a gateway that
 serves `whisper-small` (pick its **Speech-to-text model**). Your recordings go to the listening
