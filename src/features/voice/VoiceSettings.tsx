@@ -20,6 +20,10 @@ import type { PiperStatus, VoicePullProgress, VoiceStatus } from '../../../elect
 import { speakText, systemVoiceNames } from './audio'
 import { chooseVoiceProvider, useVoice } from './useVoice'
 
+/** Listening models don't belong in the speech list, nor voices in the listening list (#453). */
+const SPEECH_IN = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
+const SPEECH_OUT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
+
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
 /** Megabytes, rounded, for download sizes. */
@@ -33,23 +37,31 @@ function voiceKey(output: string, name: string): string {
 }
 
 /**
- * A model name: pick one the provider lists, or type one (#453). Saved on pick,
- * Enter or leaving the field, not on every keystroke.
+ * A model name: pick one the provider lists, or type one (#453). Saved when an
+ * option is picked, or typed text is confirmed with Enter or by leaving the
+ * field. Never picks an option on its own.
  */
 function ModelField({ label, value, options, onCommit }: { label: string; value: string; options: string[]; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const commit = (v: string) => {
+    const next = v.trim()
+    if (next && next !== value) onCommit(next)
+    else setText(value)
+  }
   return (
     <Autocomplete
       freeSolo
-      autoSelect
       size="small"
       sx={{ maxWidth: 360 }}
       options={options}
       value={value}
-      onChange={(_e, v) => {
-        const next = (typeof v === 'string' ? v : '').trim()
-        if (next && next !== value) onCommit(next)
+      inputValue={text}
+      onInputChange={(_e, v, reason) => {
+        if (reason === 'input' || reason === 'clear') setText(v)
       }}
-      renderInput={(params) => <TextField {...params} label={label} />}
+      onChange={(_e, v) => commit(typeof v === 'string' ? v : '')}
+      renderInput={(params) => <TextField {...params} label={label} onBlur={() => commit(text)} />}
     />
   )
 }
@@ -287,13 +299,13 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
               <ModelField
                 label="Speech-to-text model"
                 value={settings.sttModel}
-                options={status.models ?? []}
+                options={(status.models ?? []).filter((m) => !SPEECH_OUT.test(m))}
                 onCommit={(sttModel) => void voice.update({ sttModel })}
               />
               <ModelField
                 label="Speech model (spoken replies)"
                 value={settings.ttsModel}
-                options={status.models ?? []}
+                options={(status.models ?? []).filter((m) => !SPEECH_IN.test(m))}
                 onCommit={(ttsModel) => void voice.update({ ttsModel })}
               />
             </Stack>

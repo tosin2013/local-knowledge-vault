@@ -28,6 +28,8 @@ import {
   sanitizeVoiceSettings,
   setVoiceSettings,
   speak,
+  isSpeechInputModel,
+  isSpeechOutputModel,
   splitForSpeech,
   suggestSpeechModels,
   transcribe,
@@ -301,6 +303,8 @@ async function main(): Promise<void> {
   assert(lgDefault.suggested?.sttModel === 'whisper-small' && !lgDefault.suggested?.ttsModel, 'status: suggests the whisper model for listening')
   const lgWhisper = await voiceStatus({ ...settings, providerId: lg.id, sttModel: 'whisper-small' }, { isSnap: false })
   assert(lgWhisper.canTranscribe && !lgWhisper.sttHint, 'status: the listed model is ready')
+  const lgBothWhisper = await voiceStatus({ ...settings, providerId: lg.id, sttModel: 'whisper-small', ttsModel: 'whisper-small' }, { isSnap: false })
+  assert(lgBothWhisper.canTranscribe && !lgBothWhisper.canSpeak && /only listens/.test(lgBothWhisper.ttsHint ?? ''), 'status: a listening model listed as the speech model can’t speak')
   assert(lgWhisper.providers.find((p) => p.id === lg.id)?.ollama === false && lgWhisper.providers.find((p) => p.id === 'ollama')?.ollama === true, 'provider options say which is Ollama')
   await listing.close()
 
@@ -308,6 +312,8 @@ async function main(): Promise<void> {
   assert(suggestSpeechModels(['phonon-40m', 'kokoro', 'llama3']).ttsModel === 'kokoro', 'suggest: skips non-commercial speech models')
   assert(suggestSpeechModels(['gpt-4o-mini-tts', 'gpt-4o-transcribe']).sttModel === 'gpt-4o-transcribe' && suggestSpeechModels(['gpt-4o-mini-tts']).ttsModel === 'gpt-4o-mini-tts', 'suggest: transcribe vs tts')
   assert(JSON.stringify(suggestSpeechModels(['llama3', 'qwen3:8b'])) === '{}', 'suggest: nothing when no speech model')
+  assert(isSpeechInputModel('whisper-small') && isSpeechInputModel('gpt-4o-transcribe') && !isSpeechInputModel('tts-1') && !isSpeechInputModel('llama3'), 'isSpeechInputModel')
+  assert(isSpeechOutputModel('tts-1') && isSpeechOutputModel('kokoro') && !isSpeechOutputModel('whisper-1') && !isSpeechOutputModel('llama3'), 'isSpeechOutputModel')
 
   console.log('\nCustom providers at public addresses aren’t local (#453)')
   for (const [u, want] of [

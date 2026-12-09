@@ -228,6 +228,12 @@ describe('VoiceSettings (#413)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use whisper-small' }))
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ sttModel: 'whisper-small' }))
     const tts = screen.getByRole('combobox', { name: 'Speech model (spoken replies)' })
+    // Opening and leaving the field saves nothing, and listening models aren't offered for speech.
+    fireEvent.mouseDown(tts)
+    expect(await screen.findByRole('option', { name: 'tts-1' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'whisper-small' })).toBeNull()
+    fireEvent.blur(tts)
+    expect(lkv.voice.setSettings).not.toHaveBeenCalledWith(expect.objectContaining({ ttsModel: expect.anything() }))
     fireEvent.change(tts, { target: { value: 'my-voice-model' } })
     fireEvent.blur(tts)
     await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ ttsModel: 'my-voice-model' }))

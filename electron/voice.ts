@@ -269,8 +269,9 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
   }
   const models = await listedModels(res)
   if (!models.length) return { ...base, reachable: true, canTranscribe: true, canSpeak: true }
-  const canTranscribe = hasModel(models, settings.sttModel)
-  const canSpeak = hasModel(models, settings.ttsModel)
+  // A listening model (whisper-…) can't speak, and a voice model can't listen, even when listed.
+  const canTranscribe = hasModel(models, settings.sttModel) && !isSpeechOutputModel(settings.sttModel)
+  const canSpeak = hasModel(models, settings.ttsModel) && !isSpeechInputModel(settings.ttsModel)
   const some = models.slice(0, 8).join(', ') + (models.length > 8 ? ', …' : '')
   return {
     ...base,
@@ -281,11 +282,17 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
     suggested: suggestSpeechModels(models),
     ...(canTranscribe
       ? {}
-      : { sttHint: `${target.label} doesn’t offer ${settings.sttModel}. Choose its speech-to-text model below (it offers ${some}).` }),
+      : {
+          sttHint: hasModel(models, settings.sttModel)
+            ? `${settings.sttModel} is a speech model, not speech to text. Choose ${target.label}’s speech-to-text model below.`
+            : `${target.label} doesn’t offer ${settings.sttModel}. Choose its speech-to-text model below (it offers ${some}).`,
+        }),
     ...(canSpeak
       ? {}
       : {
-          ttsHint: `${target.label} doesn’t offer ${settings.ttsModel}, so spoken replies use your computer’s voices. Choose its speech model below if it has one.`,
+          ttsHint: hasModel(models, settings.ttsModel)
+            ? `${settings.ttsModel} only listens, so spoken replies use your computer’s voices. Choose a speech model below if ${target.label} has one.`
+            : `${target.label} doesn’t offer ${settings.ttsModel}, so spoken replies use your computer’s voices. Choose its speech model below if it has one.`,
         }),
   }
 }
@@ -305,6 +312,16 @@ async function listedModels(res: Response): Promise<string[]> {
 
 const STT_HINT = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
 const TTS_HINT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
+
+/** Looks like a speech-to-text model (`whisper-small`, `gpt-4o-transcribe`…). Pure. */
+export function isSpeechInputModel(model: string): boolean {
+  return STT_HINT.test(model) && !TTS_HINT.test(model)
+}
+
+/** Looks like a text-to-speech model (`tts-1`, `kokoro`…). Pure. */
+export function isSpeechOutputModel(model: string): boolean {
+  return TTS_HINT.test(model) && !STT_HINT.test(model)
+}
 
 /**
  * Likely speech-to-text and speech models among a provider's models (#453), so
