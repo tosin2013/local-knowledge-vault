@@ -11,8 +11,9 @@ uses the matching section below as the release notes.
 Talk with Vault about your notes, by voice or typing, in Study and in Ask. Replies are spoken as they
 are written, and every answer still cites your notes or says it doesn't know.
 
-Known limits: very quiet speech may not be heard (#437). The Windows installer is built and packaged by
-CI, but this version has not been tested by hand on Windows.
+Known limits: very quiet speech may not be heard (#437). This version was tested by hand on macOS
+(Apple Silicon). The Linux packages (AppImage, `.deb`, `.rpm`, snap) and the Windows installer are
+built and packaged by CI, but have not been tested by hand on this version.
 
 ### Study
 - **Exam readiness** on Study home, for the picked project: notes are grouped into Strong, Shaky and Not studied from your existing reviews (grades, lapses, confident-but-wrong answers), the exam date, and notes you have not studied yet. Each note lists the evidence; Vault never says "you're ready" or predicts a score. **Work on weak spots** starts a Study session on the shaky and not-studied notes first, including cards that are not due yet. (#420)
