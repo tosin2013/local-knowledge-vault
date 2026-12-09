@@ -54,7 +54,7 @@ import { MicButton } from '../../src/features/voice/MicButton'
 import { VoiceSettings } from '../../src/features/voice/VoiceSettings'
 import { TalkView } from '../../src/features/voice/TalkView'
 import { StudySession } from '../../src/features/study/StudySession'
-import { loadVoice, refreshVoiceStatus, resetVoiceStore, updateVoiceSettings } from '../../src/features/voice/useVoice'
+import { chooseVoiceProvider, loadVoice, refreshVoiceStatus, resetVoiceStore, updateVoiceSettings } from '../../src/features/voice/useVoice'
 
 function voiceOn(status = makeVoiceStatus()) {
   const lkv = lkvMock()
@@ -96,6 +96,33 @@ describe('voice store (#413)', () => {
     expect((await updateVoiceSettings({ voice: 'x' })).providerId).toBe('lmstudio')
     lkv.voice.status.mockRejectedValueOnce(new Error('down'))
     expect(await refreshVoiceStatus()).toBeNull()
+  })
+
+  it('switching provider picks models the provider offers (#453)', async () => {
+    const gateway = makeVoiceStatus({
+      providerId: 'gw',
+      providerLabel: 'Gateway',
+      ollama: false,
+      canTranscribe: false,
+      canSpeak: false,
+      models: ['whisper-small'],
+      suggested: { sttModel: 'whisper-small' },
+    })
+    const lkv = voiceOn(gateway)
+    await loadVoice()
+    await chooseVoiceProvider('gw', false)
+    expect(lkv.voice.setSettings).toHaveBeenCalledWith({ providerId: 'gw' })
+    expect(lkv.voice.setSettings).toHaveBeenCalledWith({ sttModel: 'whisper-small' })
+    expect(lkv.voice.setSettings).not.toHaveBeenCalledWith(expect.objectContaining({ ttsModel: expect.anything() }))
+    await chooseVoiceProvider('ollama', true)
+    expect(lkv.voice.setSettings).toHaveBeenLastCalledWith({ providerId: 'ollama', sttModel: 'lfm3-audio', ttsModel: 'phonon' })
+  })
+
+  it('switching to a provider that lists nothing keeps the models (#453)', async () => {
+    const lkv = voiceOn(makeVoiceStatus({ providerId: 'gw', ollama: false }))
+    await loadVoice()
+    await chooseVoiceProvider('gw', false)
+    expect(lkv.voice.setSettings).toHaveBeenCalledTimes(1)
   })
 
   it('copes without the voice API or with a failing load', async () => {
@@ -176,6 +203,44 @@ describe('VoiceSettings (#413)', () => {
     render(<VoiceSettings />)
     expect(await screen.findByText(/Gateway is a cloud provider/)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Voice' })).toHaveTextContent('This computer · Gone voice')
+  })
+
+  it('lets a non-Ollama provider use its own models (#453)', async () => {
+    const lkv = voiceOn(
+      makeVoiceStatus({
+        providerId: 'gw',
+        providerLabel: 'Gateway',
+        ollama: false,
+        canTranscribe: false,
+        models: ['whisper-small', 'tts-1'],
+        suggested: { sttModel: 'whisper-small', ttsModel: 'tts-1' },
+        sttHint: 'Gateway doesn’t offer lfm3-audio.',
+        providers: [
+          { id: 'ollama', label: 'Ollama', local: true, ollama: true },
+          { id: 'gw', label: 'Gateway', local: true, ollama: false },
+        ],
+      })
+    )
+    lkv.voice.getSettings.mockResolvedValue({ ...VOICE_SETTINGS, enabled: true, providerId: 'gw' })
+    lkv.voice.setSettings.mockImplementation(async (p: Record<string, unknown>) => ({ ...VOICE_SETTINGS, enabled: true, providerId: 'gw', ...p }))
+    render(<VoiceSettings />)
+    expect(await screen.findByText('Gateway doesn’t offer lfm3-audio.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use whisper-small' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ sttModel: 'whisper-small' }))
+    const tts = screen.getByRole('combobox', { name: 'Speech model (spoken replies)' })
+    fireEvent.change(tts, { target: { value: 'my-voice-model' } })
+    fireEvent.blur(tts)
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ ttsModel: 'my-voice-model' }))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Speech provider' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Ollama' }))
+    await waitFor(() => expect(lkv.voice.setSettings).toHaveBeenCalledWith({ providerId: 'ollama', sttModel: 'lfm3-audio', ttsModel: 'phonon' }))
+  })
+
+  it('hides the model fields for Ollama (#453)', async () => {
+    voiceOn()
+    render(<VoiceSettings />)
+    expect(await screen.findByText(/Speech to text \(lfm3-audio\): ready/)).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-models')).toBeNull()
   })
 
   it('renders nothing without the voice API', () => {

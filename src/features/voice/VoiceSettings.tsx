@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Divider,
@@ -12,11 +13,12 @@ import {
   Select,
   Stack,
   Switch,
+  TextField,
   Typography,
 } from '@mui/material'
 import type { PiperStatus, VoicePullProgress, VoiceStatus } from '../../../electron/types'
 import { speakText, systemVoiceNames } from './audio'
-import { useVoice } from './useVoice'
+import { chooseVoiceProvider, useVoice } from './useVoice'
 
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
@@ -28,6 +30,28 @@ function mb(bytes: number): string {
 /** "provider:Zoey" / "system:Samantha" / "provider:" (the model's default voice) / "piper:en_US-ljspeech-medium". */
 function voiceKey(output: string, name: string): string {
   return `${output}:${name}`
+}
+
+/**
+ * A model name: pick one the provider lists, or type one (#453). Saved on pick,
+ * Enter or leaving the field, not on every keystroke.
+ */
+function ModelField({ label, value, options, onCommit }: { label: string; value: string; options: string[]; onCommit: (v: string) => void }) {
+  return (
+    <Autocomplete
+      freeSolo
+      autoSelect
+      size="small"
+      sx={{ maxWidth: 360 }}
+      options={options}
+      value={value}
+      onChange={(_e, v) => {
+        const next = (typeof v === 'string' ? v : '').trim()
+        if (next && next !== value) onCommit(next)
+      }}
+      renderInput={(params) => <TextField {...params} label={label} />}
+    />
+  )
 }
 
 /**
@@ -238,7 +262,11 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
                 labelId="voice-provider-label"
                 label="Speech provider"
                 value={settings.providerId}
-                onChange={(e) => void voice.update({ providerId: String(e.target.value) })}
+                onChange={(e) => {
+                  const id = String(e.target.value)
+                  const opt = status!.providers.find((p) => p.id === id)
+                  void chooseVoiceProvider(id, opt?.ollama ?? id === 'ollama')
+                }}
               >
                 {status!.providers.map((p) => (
                   <MenuItem key={p.id} value={p.id}>
@@ -253,6 +281,22 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
             <Alert severity="warning">
               {status.providerLabel} is a cloud provider, so your recordings and Vault’s replies are sent to it.
             </Alert>
+          )}
+          {status && !status.ollama && (
+            <Stack spacing={1} data-testid="voice-models">
+              <ModelField
+                label="Speech-to-text model"
+                value={settings.sttModel}
+                options={status.models ?? []}
+                onCommit={(sttModel) => void voice.update({ sttModel })}
+              />
+              <ModelField
+                label="Speech model (spoken replies)"
+                value={settings.ttsModel}
+                options={status.models ?? []}
+                onCommit={(ttsModel) => void voice.update({ ttsModel })}
+              />
+            </Stack>
           )}
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <FormControl size="small" sx={{ minWidth: 260 }}>
@@ -293,6 +337,11 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
                 </Typography>
               )}
               {status.ollama && status.reachable && !status.canTranscribe && pullRow(status.sttModel)}
+              {!status.ollama && !status.canTranscribe && status.suggested?.sttModel && (
+                <Button size="small" variant="outlined" sx={{ mt: 0.5 }} onClick={() => void voice.update({ sttModel: status.suggested!.sttModel! })}>
+                  Use {status.suggested.sttModel}
+                </Button>
+              )}
               <Typography variant="body2" sx={{ mt: 1 }}>
                 Spoken replies ({piperSpeaks ? 'Piper' : status.canSpeak ? status.ttsModel : 'this computer’s voices'}): ready
               </Typography>

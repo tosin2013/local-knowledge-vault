@@ -1869,6 +1869,8 @@ export interface VoiceProviderOption {
   id: string
   label: string
   local: boolean
+  /** Ollama uses its own speech models (`lfm3-audio`, `phonon`); others need theirs chosen (#453). */
+  ollama?: boolean
 }
 
 export interface VoiceStatus {
@@ -1892,6 +1894,10 @@ export interface VoiceStatus {
   /** Running as a snap (the microphone needs the audio-record plug). */
   snap: boolean
   providers: VoiceProviderOption[]
+  /** Models a non-Ollama provider lists for this key (#453); absent when it lists none. */
+  models?: string[]
+  /** Likely speech models among `models`, for when the chosen ones aren't offered (#453). */
+  suggested?: { sttModel?: string; ttsModel?: string }
   /** The optional local Piper voice (#415). */
   piper?: PiperStatus
 }
