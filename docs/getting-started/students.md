@@ -101,6 +101,11 @@ out loud, Vault needs Ollama's speech-to-text model: click **Download lfm3-audio
 currently runs `phonon` on Apple Silicon Macs) and your computer's built-in voices otherwise. Pick
 one under **Voice** and click **Test voice**.
 
+No Ollama? Add another OpenAI-compatible provider that serves speech (for example a Whisper server) in
+**Settings → AI providers**, pick it as the **Speech provider**, and choose its **Speech-to-text model**
+(such as `whisper-small`). If it has no speech model, replies use your computer's voices. Your
+recordings then go to that provider.
+
 - **Study → Talk it through:** click **Start talking** and talk about your notes. Ask Vault to
   explain something, then answer its check questions. A two-second pause ends your turn, and you can talk over
   Vault or click **Interrupt** to cut it off. Turn off **Hands-free** to hold a button while you

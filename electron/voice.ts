@@ -127,7 +127,7 @@ export interface AudioTarget {
 export function voiceProviderOptions(list: ProviderConfig[] = listProviderConfigs()): VoiceProviderOption[] {
   return list
     .filter((p) => p.kind === 'ollama' || p.kind === 'openai-compatible')
-    .map((p) => ({ id: p.id, label: p.label, local: p.local }))
+    .map((p) => ({ id: p.id, label: p.label, local: p.local, ollama: p.kind === 'ollama' }))
 }
 
 export function resolveAudioTarget(
@@ -255,21 +255,82 @@ async function providerStatus(settings: VoiceSettings, deps: VoiceDeps): Promise
           }),
     }
   }
-  // Another OpenAI-compatible provider: there is no standard way to ask which audio
-  // models it serves, so check it answers and let the first real call report errors.
+  // Another OpenAI-compatible provider (#453): its `/models` list says which models
+  // this key may use. A model that isn't listed won't work, so say so here instead
+  // of at the first recording. A server that lists nothing gets the benefit of the doubt.
+  let res: Response
   try {
-    const res = await timed(fetchImpl, joinUrl(target.apiBase, '/models'), { headers: authHeaders(target) }, ms)
-    const reachable = res.ok
-    return {
-      ...base,
-      reachable,
-      canTranscribe: reachable,
-      canSpeak: reachable,
-      ...(reachable ? {} : { sttHint: `${target.label} answered HTTP ${res.status}. Check the provider in Settings, or type your answers.` }),
-    }
+    res = await timed(fetchImpl, joinUrl(target.apiBase, '/models'), { headers: authHeaders(target) }, ms)
   } catch {
     return { ...base, sttHint: `Vault couldn’t reach ${target.label}. Type your answers, or pick another provider for speech.` }
   }
+  if (!res.ok) {
+    return { ...base, sttHint: `${target.label} answered HTTP ${res.status}. Check the provider in Settings, or type your answers.` }
+  }
+  const models = await listedModels(res)
+  if (!models.length) return { ...base, reachable: true, canTranscribe: true, canSpeak: true }
+  // A listening model (whisper-…) can't speak, and a voice model can't listen, even when listed.
+  const canTranscribe = hasModel(models, settings.sttModel) && !isSpeechOutputModel(settings.sttModel)
+  const canSpeak = hasModel(models, settings.ttsModel) && !isSpeechInputModel(settings.ttsModel)
+  const some = models.slice(0, 8).join(', ') + (models.length > 8 ? ', …' : '')
+  return {
+    ...base,
+    reachable: true,
+    canTranscribe,
+    canSpeak,
+    models,
+    suggested: suggestSpeechModels(models),
+    ...(canTranscribe
+      ? {}
+      : {
+          sttHint: hasModel(models, settings.sttModel)
+            ? `${settings.sttModel} is a speech model, not speech to text. Choose ${target.label}’s speech-to-text model below.`
+            : `${target.label} doesn’t offer ${settings.sttModel}. Choose its speech-to-text model below (it offers ${some}).`,
+        }),
+    ...(canSpeak
+      ? {}
+      : {
+          ttsHint: hasModel(models, settings.ttsModel)
+            ? `${settings.ttsModel} only listens, so spoken replies use your computer’s voices. Choose a speech model below if ${target.label} has one.`
+            : `${target.label} doesn’t offer ${settings.ttsModel}, so spoken replies use your computer’s voices. Choose its speech model below if it has one.`,
+        }),
+  }
+}
+
+/** Model ids from an OpenAI-style `/models` answer (`{ data: [{ id }] }`); empty when unreadable. */
+async function listedModels(res: Response): Promise<string[]> {
+  try {
+    const body = (await res.json()) as { data?: unknown }
+    const ids = (Array.isArray(body.data) ? body.data : [])
+      .map((m) => (m && typeof m === 'object' && typeof (m as { id?: unknown }).id === 'string' ? (m as { id: string }).id.trim() : ''))
+      .filter((s) => s && s.length <= 200)
+    return [...new Set(ids)].slice(0, 500)
+  } catch {
+    return []
+  }
+}
+
+const STT_HINT = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
+const TTS_HINT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
+
+/** Looks like a speech-to-text model (`whisper-small`, `gpt-4o-transcribe`…). Pure. */
+export function isSpeechInputModel(model: string): boolean {
+  return STT_HINT.test(model) && !TTS_HINT.test(model)
+}
+
+/** Looks like a text-to-speech model (`tts-1`, `kokoro`…). Pure. */
+export function isSpeechOutputModel(model: string): boolean {
+  return TTS_HINT.test(model) && !STT_HINT.test(model)
+}
+
+/**
+ * Likely speech-to-text and speech models among a provider's models (#453), so
+ * picking a provider in Settings → Voice picks usable models too. Pure.
+ */
+export function suggestSpeechModels(models: string[]): { sttModel?: string; ttsModel?: string } {
+  const sttModel = models.find((m) => STT_HINT.test(m))
+  const ttsModel = models.find((m) => TTS_HINT.test(m) && !STT_HINT.test(m) && !isNonCommercialSpeechModel(m))
+  return { ...(sttModel ? { sttModel } : {}), ...(ttsModel ? { ttsModel } : {}) }
 }
 
 /** Voice names from Ollama's `/api/show` (`voices`); empty when it lists none. */

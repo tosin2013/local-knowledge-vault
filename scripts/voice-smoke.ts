@@ -12,7 +12,7 @@ import type { AddressInfo } from 'net'
 
 process.env.LKV_USER_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lkv-voice-'))
 
-import { resetProviderStoreCache, upsertProvider } from '../electron/provider-store'
+import { getProviderConfig, isPrivateNetworkUrl, resetProviderStoreCache, upsertProvider } from '../electron/provider-store'
 import { VOICE_CONVERSATION_STYLE, composeChatStyle } from '../electron/chat'
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -28,7 +28,10 @@ import {
   sanitizeVoiceSettings,
   setVoiceSettings,
   speak,
+  isSpeechInputModel,
+  isSpeechOutputModel,
   splitForSpeech,
+  suggestSpeechModels,
   transcribe,
   voiceProviderOptions,
   voiceStatus,
@@ -284,6 +287,57 @@ async function main(): Promise<void> {
   assert(gtr2.ok, 'a gateway answering plain text works for any model name')
   const g404 = await speak('Hi', gwSettings)
   assert(!g404.ok && /HTTP 404/.test(g404.error), 'speech errors carry the HTTP status')
+
+  console.log('\nA gateway that lists its models (#453)')
+  const listing = await mockServer((req, res) => {
+    if (req.url === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'whisper-small' }, { id: 'whisper-small' }, { nope: 1 }] })
+    if (req.url === '/v1/audio/transcriptions') return json(res, 200, { text: 'hello' })
+    json(res, 404, {})
+  })
+  const lg = upsertProvider({ presetId: 'custom', kind: 'openai-compatible', label: 'Whisper gateway', baseUrl: `${listing.url}/v1`, model: 'whisper-small', local: true, apiKey: 'sk-w' })
+  const lgDefault = await voiceStatus({ ...settings, providerId: lg.id }, { isSnap: false })
+  assert(lgDefault.reachable && !lgDefault.canTranscribe && !lgDefault.canSpeak, 'status: a model the gateway doesn’t list is not ready')
+  assert(JSON.stringify(lgDefault.models) === '["whisper-small"]', 'status: listed models, deduplicated, junk skipped')
+  assert(/doesn’t offer lfm3-audio/.test(lgDefault.sttHint ?? '') && /whisper-small/.test(lgDefault.sttHint ?? ''), 'status: hint names the missing model and what is offered')
+  assert(/computer’s voices/.test(lgDefault.ttsHint ?? ''), 'status: no speech model means the computer’s voices')
+  assert(lgDefault.suggested?.sttModel === 'whisper-small' && !lgDefault.suggested?.ttsModel, 'status: suggests the whisper model for listening')
+  const lgWhisper = await voiceStatus({ ...settings, providerId: lg.id, sttModel: 'whisper-small' }, { isSnap: false })
+  assert(lgWhisper.canTranscribe && !lgWhisper.sttHint, 'status: the listed model is ready')
+  const lgBothWhisper = await voiceStatus({ ...settings, providerId: lg.id, sttModel: 'whisper-small', ttsModel: 'whisper-small' }, { isSnap: false })
+  assert(lgBothWhisper.canTranscribe && !lgBothWhisper.canSpeak && /only listens/.test(lgBothWhisper.ttsHint ?? ''), 'status: a listening model listed as the speech model can’t speak')
+  assert(lgWhisper.providers.find((p) => p.id === lg.id)?.ollama === false && lgWhisper.providers.find((p) => p.id === 'ollama')?.ollama === true, 'provider options say which is Ollama')
+  await listing.close()
+
+  assert(JSON.stringify(suggestSpeechModels(['gpt-4o', 'whisper-1', 'tts-1'])) === '{"sttModel":"whisper-1","ttsModel":"tts-1"}', 'suggest: OpenAI names')
+  assert(suggestSpeechModels(['phonon-40m', 'kokoro', 'llama3']).ttsModel === 'kokoro', 'suggest: skips non-commercial speech models')
+  assert(suggestSpeechModels(['gpt-4o-mini-tts', 'gpt-4o-transcribe']).sttModel === 'gpt-4o-transcribe' && suggestSpeechModels(['gpt-4o-mini-tts']).ttsModel === 'gpt-4o-mini-tts', 'suggest: transcribe vs tts')
+  assert(JSON.stringify(suggestSpeechModels(['llama3', 'qwen3:8b'])) === '{}', 'suggest: nothing when no speech model')
+  assert(isSpeechInputModel('whisper-small') && isSpeechInputModel('gpt-4o-transcribe') && !isSpeechInputModel('tts-1') && !isSpeechInputModel('llama3'), 'isSpeechInputModel')
+  assert(isSpeechOutputModel('tts-1') && isSpeechOutputModel('kokoro') && !isSpeechOutputModel('whisper-1') && !isSpeechOutputModel('llama3'), 'isSpeechOutputModel')
+
+  console.log('\nCustom providers at public addresses aren’t local (#453)')
+  for (const [u, want] of [
+    ['http://127.0.0.1:8000/v1', true], ['http://localhost:1234', true], ['http://[::1]:8000', true], ['http://box.local:8000', true],
+    ['http://gpu-box:8000/v1', true], ['http://10.1.2.3/v1', true], ['http://172.20.0.5/v1', true], ['http://192.168.1.5:8000', true],
+    ['http://169.254.1.1', true], ['http://[fd00::1]:8000', true],
+    ['https://maas.example.io/v1', false], ['http://172.32.0.1', false], ['http://8.8.8.8', false], ['http://[2001:db8::1]', false], ['not a url', false],
+  ] as const) assert(isPrivateNetworkUrl(u) === want, `isPrivateNetworkUrl(${u}) = ${want}`)
+  const pub = upsertProvider({ presetId: 'custom', kind: 'openai-compatible', label: 'Public custom', baseUrl: 'https://maas.example.io/v1', model: 'm', local: true })
+  assert(pub.local === false, 'custom + public address: saved as cloud even when the form said local')
+  const lan = upsertProvider({ presetId: 'custom', kind: 'openai-compatible', label: 'LAN custom', baseUrl: 'http://192.168.1.5:8000/v1', model: 'm', local: true })
+  assert(lan.local === true, 'custom + LAN address: stays local')
+  const edited = upsertProvider({ id: lan.id, kind: 'openai-compatible', label: 'LAN custom', baseUrl: 'https://api.example.com/v1', model: 'm', local: true })
+  assert(edited.local === false, 'custom moved to a public address on edit: cloud')
+  const other = upsertProvider({ presetId: 'openrouter', kind: 'openai-compatible', label: 'OR', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', local: false })
+  assert(other.local === false && getProviderConfig(other.id)?.local === false, 'other presets keep their own locality')
+  // A file saved by rc.2 (custom, public, local:true) is read back as cloud.
+  const file = path.join(process.env.LKV_USER_DATA_DIR!, 'lkv-providers.json')
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  stored.providers.find((p: { id: string }) => p.id === pub.id).local = true
+  fs.writeFileSync(file, JSON.stringify(stored))
+  resetProviderStoreCache()
+  assert(getProviderConfig(pub.id)?.local === false, 'load: a stored public custom provider marked local is read as cloud')
+
   await oa.close()
   const gdown = await voiceStatus(gwSettings, { isSnap: false })
   assert(!gdown.reachable && /couldn’t reach/.test(gdown.sttHint ?? ''), 'status: unreachable gateway')

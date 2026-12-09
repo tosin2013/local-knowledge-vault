@@ -50,6 +50,24 @@ function isLocalUrl(u: string): boolean {
   }
 }
 
+/** Same rule as `isPrivateNetworkUrl` in electron/provider-store.ts: this computer or its own network. */
+function isPrivateNetworkUrl(u: string): boolean {
+  let h: string
+  try {
+    h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  } catch {
+    return false
+  }
+  if (isLocalUrl(u) || h === '::1') return true
+  if (!h.includes('.') && !h.includes(':')) return true
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+  }
+  return /^(fc|fd|fe8|fe9|fea|feb)[0-9a-f]*:/.test(h)
+}
+
 /**
  * Add / edit a provider. The API key is write-only: typed here, sent to the main process,
  * stored locally (0600) and never read back into the UI.
@@ -94,7 +112,11 @@ export function ProviderDialog({
 
   const preset = allPresets.find((p) => p.id === presetId) ?? CUSTOM
   const isBuiltinLocal = editing?.id === 'ollama' || editing?.id === 'lmstudio'
-  const local = editing?.local ?? (preset.local || isLocalUrl(baseUrl))
+  // A Custom server at a public address isn't local, whatever the preset assumes (#453).
+  const local =
+    (editing?.presetId ?? preset.id) === 'custom'
+      ? (editing?.local ?? true) && isPrivateNetworkUrl(baseUrl)
+      : (editing?.local ?? (preset.local || isLocalUrl(baseUrl)))
   const keyOptional = editing ? !editing.requiresKey : !preset.requiresKey
 
   const applyPreset = (p: ProviderPresetInfo) => {

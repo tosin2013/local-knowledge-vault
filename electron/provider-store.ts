@@ -194,7 +194,7 @@ function sanitize(file: Partial<ProvidersFile>): ProvidersFile {
       baseUrl,
       model: typeof p.model === 'string' ? p.model.trim() : '',
       // A stored local:true with a non-local baseUrl must not survive a load (#252).
-      local: p.id === 'ollama' || p.id === 'lmstudio' ? isLocalUrl(baseUrl) : p.local === true,
+      local: p.id === 'ollama' || p.id === 'lmstudio' ? isLocalUrl(baseUrl) : customLocal(p.presetId, p.local === true, baseUrl),
       enabled: p.enabled !== false,
       source: p.source === 'user' ? 'user' : 'builtin',
     })
@@ -454,6 +454,36 @@ export function isLocalUrl(url: string): boolean {
   }
 }
 
+/**
+ * Loopback, `.local`, private and link-local addresses, and bare host names: a server
+ * on this computer or its own network, where requests don't reach the internet.
+ */
+export function isPrivateNetworkUrl(url: string): boolean {
+  let h: string
+  try {
+    h = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  } catch {
+    return false
+  }
+  if (isLocalUrl(url) || h === '::1') return true
+  if (!h.includes('.') && !h.includes(':')) return true
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+  }
+  return /^(fc|fd|fe8|fe9|fea|feb)[0-9a-f]*:/.test(h)
+}
+
+/**
+ * The Custom preset starts as "local" because it's meant for servers like vLLM or
+ * llama.cpp (#453). Pointed at a public address it isn't, so it must not claim to be:
+ * that hides the cloud warning for voice and the cloud badge on answers.
+ */
+function customLocal(presetId: string | undefined, local: boolean, baseUrl: string): boolean {
+  return presetId === 'custom' ? local && isPrivateNetworkUrl(baseUrl) : local
+}
+
 /** Add or edit a provider. Returns the saved config. apiKey: undefined keep, ''/null clear, string set. */
 export function upsertProvider(d: ProviderDraft): ProviderConfig {
   const errs = validateDraft(d)
@@ -488,7 +518,7 @@ export function upsertProvider(d: ProviderDraft): ProviderConfig {
       model: d.model.trim(),
       // Built-in local servers' locality follows their URL (#252): editing Ollama/LM Studio
       // to a cloud URL moves them to the cloud group and flags their answers as non-local.
-      local: prev.id === 'ollama' || prev.id === 'lmstudio' ? isLocalUrl(baseUrl) : local,
+      local: prev.id === 'ollama' || prev.id === 'lmstudio' ? isLocalUrl(baseUrl) : customLocal(prev.presetId, local, baseUrl),
       enabled: d.enabled ?? prev.enabled,
     }
   } else {
@@ -500,7 +530,7 @@ export function upsertProvider(d: ProviderDraft): ProviderConfig {
       label: d.label.trim(),
       baseUrl,
       model: d.model.trim(),
-      local,
+      local: customLocal(d.presetId, local, baseUrl),
       enabled: d.enabled ?? true,
       source: 'user',
     })

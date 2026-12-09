@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Divider,
@@ -12,11 +13,16 @@ import {
   Select,
   Stack,
   Switch,
+  TextField,
   Typography,
 } from '@mui/material'
 import type { PiperStatus, VoicePullProgress, VoiceStatus } from '../../../electron/types'
 import { speakText, systemVoiceNames } from './audio'
-import { useVoice } from './useVoice'
+import { chooseVoiceProvider, useVoice } from './useVoice'
+
+/** Listening models don't belong in the speech list, nor voices in the listening list (#453). */
+const SPEECH_IN = /whisper|transcri|speech-to-text|\bstt\b|\basr\b|parakeet|lfm\d*-audio|voxtral/i
+const SPEECH_OUT = /\btts\b|tts-|-tts|text-to-speech|kokoro|phonon|piper|orpheus/i
 
 const TEST_LINE = 'Hi! This is the voice Vault will use when you study out loud.'
 
@@ -28,6 +34,36 @@ function mb(bytes: number): string {
 /** "provider:Zoey" / "system:Samantha" / "provider:" (the model's default voice) / "piper:en_US-ljspeech-medium". */
 function voiceKey(output: string, name: string): string {
   return `${output}:${name}`
+}
+
+/**
+ * A model name: pick one the provider lists, or type one (#453). Saved when an
+ * option is picked, or typed text is confirmed with Enter or by leaving the
+ * field. Never picks an option on its own.
+ */
+function ModelField({ label, value, options, onCommit }: { label: string; value: string; options: string[]; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const commit = (v: string) => {
+    const next = v.trim()
+    if (next && next !== value) onCommit(next)
+    else setText(value)
+  }
+  return (
+    <Autocomplete
+      freeSolo
+      size="small"
+      sx={{ maxWidth: 360 }}
+      options={options}
+      value={value}
+      inputValue={text}
+      onInputChange={(_e, v, reason) => {
+        if (reason === 'input' || reason === 'clear') setText(v)
+      }}
+      onChange={(_e, v) => commit(typeof v === 'string' ? v : '')}
+      renderInput={(params) => <TextField {...params} label={label} onBlur={() => commit(text)} />}
+    />
+  )
 }
 
 /**
@@ -238,7 +274,11 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
                 labelId="voice-provider-label"
                 label="Speech provider"
                 value={settings.providerId}
-                onChange={(e) => void voice.update({ providerId: String(e.target.value) })}
+                onChange={(e) => {
+                  const id = String(e.target.value)
+                  const opt = status!.providers.find((p) => p.id === id)
+                  void chooseVoiceProvider(id, opt?.ollama ?? id === 'ollama')
+                }}
               >
                 {status!.providers.map((p) => (
                   <MenuItem key={p.id} value={p.id}>
@@ -253,6 +293,22 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
             <Alert severity="warning">
               {status.providerLabel} is a cloud provider, so your recordings and Vault’s replies are sent to it.
             </Alert>
+          )}
+          {status && !status.ollama && (
+            <Stack spacing={1} data-testid="voice-models">
+              <ModelField
+                label="Speech-to-text model"
+                value={settings.sttModel}
+                options={(status.models ?? []).filter((m) => !SPEECH_OUT.test(m))}
+                onCommit={(sttModel) => void voice.update({ sttModel })}
+              />
+              <ModelField
+                label="Speech model (spoken replies)"
+                value={settings.ttsModel}
+                options={(status.models ?? []).filter((m) => !SPEECH_IN.test(m))}
+                onCommit={(ttsModel) => void voice.update({ ttsModel })}
+              />
+            </Stack>
           )}
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <FormControl size="small" sx={{ minWidth: 260 }}>
@@ -293,6 +349,11 @@ export function VoiceSettings({ autoFocus }: { autoFocus?: boolean } = {}) {
                 </Typography>
               )}
               {status.ollama && status.reachable && !status.canTranscribe && pullRow(status.sttModel)}
+              {!status.ollama && !status.canTranscribe && status.suggested?.sttModel && (
+                <Button size="small" variant="outlined" sx={{ mt: 0.5 }} onClick={() => void voice.update({ sttModel: status.suggested!.sttModel! })}>
+                  Use {status.suggested.sttModel}
+                </Button>
+              )}
               <Typography variant="body2" sx={{ mt: 1 }}>
                 Spoken replies ({piperSpeaks ? 'Piper' : status.canSpeak ? status.ttsModel : 'this computer’s voices'}): ready
               </Typography>

@@ -90,6 +90,25 @@ export async function updateVoiceSettings(patch: Partial<VoiceSettings>): Promis
   }
 }
 
+/**
+ * Switch the speech provider (#453). Ollama gets its own models back; another
+ * provider keeps the current models if it offers them, else takes the likely
+ * speech models from its list (a `whisper-…` model for listening, say).
+ */
+export async function chooseVoiceProvider(providerId: string, ollama: boolean): Promise<void> {
+  if (ollama) {
+    await updateVoiceSettings({ providerId, sttModel: VOICE_DEFAULTS.sttModel, ttsModel: VOICE_DEFAULTS.ttsModel })
+    return
+  }
+  await updateVoiceSettings({ providerId })
+  const st = state.status
+  if (!st || st.providerId !== providerId || !st.models?.length) return
+  const patch: Partial<VoiceSettings> = {}
+  if (!st.canTranscribe && st.suggested?.sttModel) patch.sttModel = st.suggested.sttModel
+  if (!st.canSpeak && st.suggested?.ttsModel) patch.ttsModel = st.suggested.ttsModel
+  if (Object.keys(patch).length) await updateVoiceSettings(patch)
+}
+
 export function useVoice() {
   const snap = useSyncExternalStore(subscribe, () => state)
   useEffect(() => {
