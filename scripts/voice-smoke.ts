@@ -350,6 +350,7 @@ async function main(): Promise<void> {
 
   assert(JSON.stringify(suggestSpeechModels(['gpt-4o', 'whisper-1', 'tts-1'])) === '{"sttModel":"whisper-1","ttsModel":"tts-1"}', 'suggest: OpenAI names')
   assert(suggestSpeechModels(['phonon-40m', 'kokoro', 'llama3']).ttsModel === 'kokoro', 'suggest: skips non-commercial speech models')
+  assert(suggestSpeechModels(['tts-1', 'tts-1-hd', 'kokoro', 'gpt-4o-mini-tts']).ttsModel === 'kokoro', 'suggest: prefers kokoro over tts-1 aliases (Kokoro-FastAPI)')
   assert(suggestSpeechModels(['gpt-4o-mini-tts', 'gpt-4o-transcribe']).sttModel === 'gpt-4o-transcribe' && suggestSpeechModels(['gpt-4o-mini-tts']).ttsModel === 'gpt-4o-mini-tts', 'suggest: transcribe vs tts')
   assert(JSON.stringify(suggestSpeechModels(['llama3', 'qwen3:8b'])) === '{}', 'suggest: nothing when no speech model')
   assert(isSpeechInputModel('whisper-small') && isSpeechInputModel('gpt-4o-transcribe') && !isSpeechInputModel('tts-1') && !isSpeechInputModel('llama3'), 'isSpeechInputModel')

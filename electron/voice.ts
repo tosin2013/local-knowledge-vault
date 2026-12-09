@@ -362,7 +362,9 @@ export function isSpeechOutputModel(model: string): boolean {
  */
 export function suggestSpeechModels(models: string[]): { sttModel?: string; ttsModel?: string } {
   const sttModel = models.find((m) => STT_HINT.test(m))
-  const ttsModel = models.find((m) => TTS_HINT.test(m) && !STT_HINT.test(m) && !isNonCommercialSpeechModel(m))
+  const voices = models.filter((m) => TTS_HINT.test(m) && !STT_HINT.test(m) && !isNonCommercialSpeechModel(m))
+  // A named voice model (Kokoro-FastAPI also lists `tts-1` aliases first) reads better in Settings.
+  const ttsModel = voices.find((m) => /kokoro|phonon/i.test(m)) ?? voices[0]
   return { ...(sttModel ? { sttModel } : {}), ...(ttsModel ? { ttsModel } : {}) }
 }
 
