@@ -6,6 +6,9 @@ uses the matching section below as the release notes.
 
 ## [Unreleased]
 
+### Added
+- **Search the docs.** When your notes don't have the answer, search an official documentation server and save what you need as a note. The next answer cites it like any other note. Context7 and Red Hat Documentation are one click away in **Plugins → MCP connections**, and other servers can be added by URL. Doc search is off until you turn it on for a server, only read-only tools are used, and you can ask for a specific product version, for example the one your exam uses. See [Search the docs](docs/docs-search.md). (#463)
+
 ## [0.7.0] — Talk it through
 
 Talk with Vault about your notes, by voice or typing, in Study and in Ask. Replies are spoken as they

@@ -6,7 +6,8 @@
  * pieces — the loopback redirect listener + state check, `shell.openExternal`
  * restricted to http(s), and encrypted client/token storage — stay here (#103).
  *
- * TODO(ask-chat): Wire connected MCP tools into Ask chat as optional tool sources.
+ * Documentation search over these sessions lives in `docs-search.ts` (#463); it
+ * calls read-only tools only and never runs a browser sign-in on its own.
  * Future: local stdio MCP servers.
  */
 import { randomBytes } from 'crypto'
@@ -32,6 +33,7 @@ import type {
   McpAddServerInput,
   McpCallToolResult,
   McpConnectResult,
+  McpPresetId,
   McpServerStatus,
   McpServerSummary,
   McpToolSummary,
@@ -47,6 +49,15 @@ const SERVERS_FILE = 'mcp-servers.json'
 const TOKENS_FILE = SECRET_MCP_TOKENS_FILE
 const NOTION_MCP_URL = 'https://mcp.notion.com/mcp'
 const NOTION_PRESET_ID = 'notion'
+
+/**
+ * Documentation servers offered as one-click presets (#463). Both were probed on
+ * 2026-12-14: Context7 answers without sign-in; Red Hat uses MCP OAuth (Red Hat SSO).
+ */
+export const DOCS_PRESETS: Record<Exclude<McpPresetId, 'notion'>, { name: string; url: string }> = {
+  context7: { name: 'Context7', url: 'https://mcp.context7.com/mcp' },
+  'redhat-docs': { name: 'Red Hat Documentation', url: 'https://docs-mcp.api.redhat.com/mcp' },
+}
 
 type ClientCredentials = {
   client_id: string
@@ -71,8 +82,12 @@ type StoredServer = {
   id: string
   name: string
   url: string
-  preset?: 'notion' | null
+  preset?: McpPresetId | null
   client?: ClientCredentials
+  /** Doc search allowed by the user (#463). Off by default. */
+  docsSearch?: boolean
+  /** The last successful connect needed no sign-in, so a search may reconnect silently. */
+  authFree?: boolean
 }
 
 type StoredServersFile = { servers: StoredServer[] }
@@ -364,10 +379,13 @@ class VaultOAuthProvider implements OAuthClientProvider {
   private server: StoredServer
   private pendingCode: Promise<string> | null = null
   private verifier: string | null = null
+  /** False for background reconnects (doc search): never open a browser to sign in. */
+  private readonly interactive: boolean
 
-  constructor(id: string, server: StoredServer) {
+  constructor(id: string, server: StoredServer, interactive = true) {
     this.id = id
     this.server = server
+    this.interactive = interactive
   }
 
   get redirectUrl(): string {
@@ -431,6 +449,9 @@ class VaultOAuthProvider implements OAuthClientProvider {
   }
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
+    if (!this.interactive) {
+      throw new Error(`Sign in to ${this.server.name} in Plugins → MCP connections first`)
+    }
     const state = authorizationUrl.searchParams.get('state') ?? ''
     assertHttpUrl(authorizationUrl.toString(), 'authorization_endpoint')
     ensureCallbackServer()
@@ -444,6 +465,21 @@ class VaultOAuthProvider implements OAuthClientProvider {
   waitForCode(): Promise<string> {
     if (!this.pendingCode) throw new Error('No pending OAuth authorization')
     return this.pendingCode
+  }
+}
+
+function toolSummary(t: {
+  name: string
+  description?: string
+  annotations?: { readOnlyHint?: boolean }
+  inputSchema?: { properties?: Record<string, unknown> }
+}): McpToolSummary {
+  const inputs = Object.keys(t.inputSchema?.properties ?? {})
+  return {
+    name: t.name,
+    description: t.description,
+    ...(t.annotations?.readOnlyHint === true ? { readOnly: true } : {}),
+    ...(inputs.length ? { inputs } : {}),
   }
 }
 
@@ -506,10 +542,7 @@ async function connectMcpSession(
     }
 
     const listed = await client.listTools()
-    const tools: McpToolSummary[] = (listed.tools || []).map((t) => ({
-      name: t.name,
-      description: t.description,
-    }))
+    const tools: McpToolSummary[] = (listed.tools || []).map(toolSummary)
     return { client, tools, transport: kind }
   }
 
@@ -563,6 +596,7 @@ function summarizeServer(s: StoredServer): McpServerSummary {
     userId: tokens?.user_id,
     emailDomain: tokens?.email_domain,
     preset: s.preset ?? null,
+    docsSearch: s.docsSearch === true,
   }
 }
 
@@ -642,7 +676,7 @@ export async function disconnectMcpServer(id: string): Promise<McpServerSummary>
   return summarizeServer(s)
 }
 
-export async function connectMcpServer(id: string): Promise<McpConnectResult> {
+export async function connectMcpServer(id: string, opts: { interactive?: boolean } = {}): Promise<McpConnectResult> {
   ensureNotionPreset()
   const server = getServer(id)
   if (!server) throw new Error(`MCP server not found: ${id}`)
@@ -650,11 +684,13 @@ export async function connectMcpServer(id: string): Promise<McpConnectResult> {
   statusOverride.delete(id)
   await disconnectLive(id)
 
-  const provider = new VaultOAuthProvider(id, server)
+  const provider = new VaultOAuthProvider(id, server, opts.interactive !== false)
   try {
     const session = await connectMcpSession(server.url, provider)
     live.set(id, session)
     statusOverride.set(id, { status: 'connected' })
+    const authFree = !getTokens(id)?.access_token
+    if (server.authFree !== authFree) updateServer(id, { authFree })
     const summary = summarizeServer(getServer(id)!)
     summary.status = 'connected'
     summary.toolCount = session.tools.length
@@ -671,10 +707,7 @@ export async function listMcpTools(id: string): Promise<McpToolSummary[]> {
   if (!session) throw new Error('Not connected — connect first')
   // The transport re-authenticates (refresh or re-auth) on a 401 mid-session.
   const listed = await session.client.listTools()
-  const tools: McpToolSummary[] = (listed.tools || []).map((t) => ({
-    name: t.name,
-    description: t.description,
-  }))
+  const tools: McpToolSummary[] = (listed.tools || []).map(toolSummary)
   session.tools = tools
   return tools
 }
@@ -694,4 +727,54 @@ export async function callMcpTool(
     content: result.content,
     isError: Boolean(result.isError),
   }
+}
+
+/* ---- Documentation servers (#463) ---- */
+
+/** Add a documentation preset (Context7, Red Hat), or return it if already added. */
+export function addPresetServer(presetId: McpPresetId): McpServerSummary {
+  if (presetId === 'notion') return ensureNotionServer()
+  const preset = DOCS_PRESETS[presetId]
+  if (!preset) throw new Error(`Unknown MCP preset: ${String(presetId)}`)
+  ensureNotionPreset()
+  const data = readServersFile()
+  const norm = (u: string) => u.replace(/\/$/, '')
+  const existing = data.servers.find((s) => s.preset === presetId || norm(s.url) === norm(preset.url))
+  if (existing) {
+    if (existing.preset !== presetId) return summarizeServer(updateServer(existing.id, { preset: presetId }))
+    return summarizeServer(existing)
+  }
+  const server: StoredServer = { id: presetId, name: preset.name, url: preset.url, preset: presetId }
+  data.servers.push(server)
+  writeServersFile(data)
+  return summarizeServer(server)
+}
+
+/** Allow or stop doc search on one server. Stored per server; off by default. */
+export function setDocsSearch(id: string, on: boolean): McpServerSummary {
+  if (!getServer(id)) throw new Error(`MCP server not found: ${id}`)
+  return summarizeServer(updateServer(id, { docsSearch: on === true }))
+}
+
+/** What doc search needs to know about a server, without tokens or client secrets. */
+export function docsServerInfo(id: string): { id: string; name: string; url: string; preset: McpPresetId | null; docsSearch: boolean } | null {
+  const s = getServer(id)
+  return s ? { id: s.id, name: s.name, url: s.url, preset: s.preset ?? null, docsSearch: s.docsSearch === true } : null
+}
+
+/**
+ * A live session's tools for doc search. Reconnects without a browser when the
+ * server needed no sign-in last time or has saved tokens; otherwise asks the
+ * user to connect it in MCP connections. Never starts an interactive sign-in.
+ */
+export async function ensureDocsSession(id: string): Promise<McpToolSummary[]> {
+  const session = live.get(id)
+  if (session) return session.tools
+  const s = getServer(id)
+  if (!s) throw new Error(`MCP server not found: ${id}`)
+  if (!s.authFree && !getTokens(id)?.access_token) {
+    throw new Error(`Connect ${s.name} in Plugins → MCP connections first`)
+  }
+  const { tools } = await connectMcpServer(id, { interactive: false })
+  return tools
 }

@@ -66,8 +66,12 @@ import type {
   McpCallToolInput,
   McpCallToolResult,
   McpConnectResult,
+  McpPresetId,
   McpServerSummary,
   McpToolSummary,
+  DocsSaveInput,
+  DocsSearchInput,
+  DocsSearchResponse,
   MenuAction,
   UpdateCheckResult,
   UpdateSettings,
@@ -498,6 +502,17 @@ const api = {
       ipcRenderer.invoke('mcp:listTools', id),
     callTool: (input: McpCallToolInput): Promise<McpCallToolResult> =>
       ipcRenderer.invoke('mcp:callTool', input),
+    /** Add a documentation preset (Context7, Red Hat) or return the existing one (#463). */
+    addPreset: (presetId: McpPresetId): Promise<McpServerSummary> =>
+      ipcRenderer.invoke('mcp:addPreset', presetId),
+    /** Allow or stop doc search on one server (#463). */
+    setDocsSearch: (id: string, on: boolean): Promise<McpServerSummary> =>
+      ipcRenderer.invoke('mcp:setDocsSearch', id, on),
+  },
+  /** Search documentation MCP servers and save results as notes (#463). */
+  docs: {
+    search: (input: DocsSearchInput): Promise<DocsSearchResponse> => ipcRenderer.invoke('docs:search', input),
+    save: (input: DocsSaveInput): Promise<Item> => ipcRenderer.invoke('docs:save', input),
   },
 }
 
