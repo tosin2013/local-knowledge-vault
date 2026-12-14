@@ -292,4 +292,5 @@ questions about them is slow and can drift, so `electron/study-pairs.ts` extract
   cited after the user confirms the draft.
 - Deleting a note deletes its cards, schedules and history (cascade). Trashing or archiving hides them from the
   queue.
-- `review_schedule_legacy` stays in migrated vaults until a later release drops it.
+- `review_schedule_legacy` is dropped on a later launch, once every row in it has a card (#289). A vault migrated
+  in the current launch keeps it until the next one, and a row without a card keeps the whole table (the count is logged).
