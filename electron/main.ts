@@ -149,7 +149,10 @@ import {
   listMcpTools,
   callMcpTool,
   ensureNotionServer,
+  addPresetServer,
+  setDocsSearch,
 } from './mcp-client'
+import { saveDocResult, searchDocs } from './docs-search'
 import {
   buildCitationPackForSession,
   writeCitationPackFolder,
@@ -217,6 +220,9 @@ import type {
   MediaFindExistingInput,
   McpAddServerInput,
   McpCallToolInput,
+  McpPresetId,
+  DocsSaveInput,
+  DocsSearchInput,
   MenuAction,
   PersonalityExportInput,
   PersonalityPreviewInput,
@@ -1179,6 +1185,11 @@ function registerIpc(): void {
   ipcMain.handle('mcp:callTool', (_e, input: McpCallToolInput) =>
     callMcpTool(input.id, input.name, input.args)
   )
+  ipcMain.handle('mcp:addPreset', (_e, presetId: McpPresetId) => addPresetServer(presetId))
+  ipcMain.handle('mcp:setDocsSearch', (_e, id: string, on: boolean) => setDocsSearch(id, on === true))
+  // Documentation search over MCP, then save as note (#463)
+  ipcMain.handle('docs:search', (_e, input: DocsSearchInput) => searchDocs(input))
+  ipcMain.handle('docs:save', (_e, input: DocsSaveInput) => saveDocResult(input))
 
 }
 

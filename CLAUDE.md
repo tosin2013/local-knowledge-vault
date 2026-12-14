@@ -97,7 +97,9 @@ personas, URL auto-tag and the HTTP bridge.
 **Other main-process subsystems.**
 - `media-ingest.ts` / `media-captions.ts`: YouTube captions via an external `yt-dlp`, or local media plus
   `.srt`/`.vtt`, turned into timed transcript notes.
-- `mcp-client.ts`: Streamable HTTP MCP client with OAuth (Notion preset). It is not yet used inside Ask.
+- `mcp-client.ts`: Streamable HTTP MCP client with OAuth (Notion, Context7 and Red Hat Documentation presets).
+- `docs-search.ts`: searches documentation MCP servers the user enabled, using read-only tools only.
+  Results become ordinary notes only through Save as note, so the grounding contract is unchanged (#463).
 - `bridge-server.ts`: a bearer-token-authenticated loopback HTTP API on `127.0.0.1:8765`
   (`/health`, `/v1/projects`, `/v1/ask`) used by the Obsidian plugin in `bridges/obsidian-vault/`.
   Token is generated at `<userData>/lkv-bridge-token` (0600); `/v1/*` require `Authorization:

@@ -1184,12 +1184,21 @@ export interface McpServerSummary {
   workspaceId?: string
   userId?: string
   emailDomain?: string
-  preset?: 'notion' | null
+  preset?: McpPresetId | null
+  /** The user allowed Ask and Chat to search this server's docs (#463). Off by default. */
+  docsSearch?: boolean
 }
+
+/** Built-in MCP server presets. Context7 and Red Hat Documentation are documentation servers (#463). */
+export type McpPresetId = 'notion' | 'context7' | 'redhat-docs'
 
 export interface McpToolSummary {
   name: string
   description?: string
+  /** The server marked the tool read-only (`annotations.readOnlyHint`). */
+  readOnly?: boolean
+  /** Argument names from the tool's input schema. */
+  inputs?: string[]
 }
 
 export interface McpAddServerInput {
@@ -1211,6 +1220,47 @@ export interface McpCallToolInput {
 export interface McpCallToolResult {
   content: unknown
   isError?: boolean
+}
+
+/* ---- Documentation search over MCP (#463) ---- */
+
+export interface DocsSearchInput {
+  /** The MCP server to search; it must have doc search turned on. */
+  serverId: string
+  /** What to look up. */
+  query: string
+  /** The product to search, e.g. "kubernetes". Context7 needs it to pick a library. */
+  product?: string
+  /** A product version, e.g. "v1.33". Sent only to servers that accept one. */
+  version?: string
+}
+
+export interface DocsSearchResult {
+  title: string
+  /** Where the text came from, when the server says. */
+  url?: string
+  /** The documentation text, as the server returned it. */
+  text: string
+  /** The version the server was asked for, when it accepted one; undefined means "version unknown". */
+  version?: string
+  /** What was searched, e.g. the Context7 library id "/kubernetes/website". */
+  source?: string
+}
+
+export interface DocsSearchResponse {
+  serverId: string
+  serverName: string
+  results: DocsSearchResult[]
+  /** True when a version was asked for and the server accepted it. */
+  versioned: boolean
+  /** Plain-language notes, e.g. "This server can't search by version". */
+  notes: string[]
+}
+
+export interface DocsSaveInput {
+  serverId: string
+  result: DocsSearchResult
+  project?: string | null
 }
 
 /* ---- Test to notes (#166) ---- */

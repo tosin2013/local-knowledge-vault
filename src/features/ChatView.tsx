@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { RefObject } from 'react'
 import {
   Alert,
@@ -51,6 +51,7 @@ import { FirstRunLocalCard, SmallModelHint } from '../components/ai/FirstRunLoca
 import { ProvidersPanel } from '../components/ai/ProvidersPanel'
 import { AnswerProviderChip } from '../components/ai/AnswerProviderChip'
 import { UncitedAnswerChip } from '../components/ai/UncitedAnswerChip'
+import { DocsSearchDialog, listDocsServers } from './docs/DocsSearchDialog'
 
 export interface ChatViewProps {
   advanced: boolean
@@ -125,6 +126,8 @@ interface MessageBubbleProps {
   advanced: boolean
   onSelectNote: (id: string) => void
   onSaveAsNote: (content: string, cites: Citation[]) => void
+  /** Offered under replies that cite no note, when a documentation server is turned on (#463). */
+  onSearchDocs?: (messageId: string) => void
 }
 
 /**
@@ -137,6 +140,7 @@ const MessageBubble = memo(function MessageBubble({
   advanced,
   onSelectNote,
   onSaveAsNote,
+  onSearchDocs,
 }: MessageBubbleProps) {
   const cites = useMemo(
     () => (m.role === 'assistant' ? parseCitations(m.citations_json) : []),
@@ -218,6 +222,11 @@ const MessageBubble = memo(function MessageBubble({
             Save as note
           </Button>
         )}
+        {m.role === 'assistant' && onSearchDocs && cites.length === 0 && (
+          <Button size="small" sx={{ mt: 1 }} onClick={() => onSearchDocs(m.id)}>
+            Search the docs
+          </Button>
+        )}
       </Paper>
     </Box>
   )
@@ -289,6 +298,27 @@ export const ChatView = memo(function ChatView(props: ChatViewProps) {
   } = props
 
   const askTalk = useAskTalk({ onSpokenTurn, onOpenVoiceSettings, activeSessionId })
+
+  // Documentation search (#463): offered only when the user turned it on for a server.
+  const [docsAvailable, setDocsAvailable] = useState(false)
+  const [docsQuestion, setDocsQuestion] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    void listDocsServers().then((list) => {
+      if (alive) setDocsAvailable(list.length > 0)
+    })
+    return () => {
+      alive = false
+    }
+  }, [messages.length])
+  const openDocsSearch = useCallback(
+    (messageId: string) => {
+      const at = messages.findIndex((x) => x.id === messageId)
+      const asked = [...messages.slice(0, Math.max(at, 0))].reverse().find((x) => x.role === 'user')
+      setDocsQuestion(asked?.content ?? '')
+    },
+    [messages],
+  )
 
   const handleSend = () => {
     if (askTalk.talk.running) {
@@ -402,6 +432,7 @@ export const ChatView = memo(function ChatView(props: ChatViewProps) {
               advanced={advanced}
               onSelectNote={onSelectNote}
               onSaveAsNote={onSaveAsNote}
+              onSearchDocs={docsAvailable ? openDocsSearch : undefined}
             />
           ))}
           {sending && (
@@ -828,6 +859,13 @@ export const ChatView = memo(function ChatView(props: ChatViewProps) {
           </List>
         </Box>
       </Paper>
+      <DocsSearchDialog
+        open={docsQuestion !== null}
+        onClose={() => setDocsQuestion(null)}
+        initialQuery={docsQuestion ?? ''}
+        project={notesFrom}
+        onAskAgain={() => onChatInput(docsQuestion ?? '')}
+      />
     </Box>
   )
 })

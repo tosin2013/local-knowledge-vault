@@ -14,17 +14,26 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   List,
   ListItem,
   ListItemText,
   Stack,
+  Switch,
   TextField,
   Typography,
 } from '@mui/material'
 import HubIcon from '@mui/icons-material/Hub'
 import AddIcon from '@mui/icons-material/Add'
 import type { VaultPluginRenderProps } from '../types'
-import type { McpServerSummary, McpToolSummary } from '../../../electron/types'
+import type { McpPresetId, McpServerSummary, McpToolSummary } from '../../../electron/types'
+import { DocsSearchDialog } from '../../features/docs/DocsSearchDialog'
+
+/** Documentation presets (#463), in the order they're offered. */
+const DOCS_PRESETS: { id: Exclude<McpPresetId, 'notion'>; name: string; blurb: string }[] = [
+  { id: 'context7', name: 'Context7', blurb: 'Open-source docs, incl. Kubernetes and RHEL · no sign-in · can search by version' },
+  { id: 'redhat-docs', name: 'Red Hat Documentation', blurb: 'Red Hat product docs · Red Hat sign-in in your browser' },
+]
 
 function statusColor(
   status: McpServerSummary['status']
@@ -69,6 +78,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newUrl, setNewUrl] = useState('')
+  const [docsOpen, setDocsOpen] = useState(false)
 
   const refresh = useCallback(async () => {
     if (!window.lkv?.mcp?.listServers) {
@@ -218,6 +228,34 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
     }
   }
 
+  const addPreset = async (presetId: Exclude<McpPresetId, 'notion'>) => {
+    if (!window.lkv?.mcp?.addPreset) return
+    setError(null)
+    try {
+      await window.lkv.mcp.addPreset(presetId)
+      await refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Turning doc search on connects first (Red Hat opens its sign-in), so searches can run later. */
+  const toggleDocsSearch = async (s: McpServerSummary, on: boolean) => {
+    if (!window.lkv?.mcp?.setDocsSearch) return
+    setError(null)
+    try {
+      if (on && s.status !== 'connected') {
+        await connectServer(s.id)
+        const now = (await window.lkv.mcp.listServers()).find((x) => x.id === s.id)
+        if (now?.status !== 'connected') return
+      }
+      await window.lkv.mcp.setDocsSearch(s.id, on)
+      await refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   const submitAdd = async () => {
     if (!window.lkv?.mcp) return
     setError(null)
@@ -282,6 +320,11 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
           }}>
           MCP connections
         </Typography>
+        {servers.some((s) => s.docsSearch) && (
+          <Button size="small" variant="outlined" onClick={() => setDocsOpen(true)}>
+            Search docs
+          </Button>
+        )}
         <Button
           size="small"
           variant="outlined"
@@ -300,8 +343,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
       <Typography variant="body2" sx={{
         color: 'text.secondary',
       }}>
-        Connect Notion (or another MCP server) so Vault can search and update that workspace. Sign-in
-        opens in your browser; when it finishes, tools appear below.
+        Connect a documentation server so you can search official docs from Ask and Chat and save what you find
+        as notes, or connect Notion or another MCP server. Sign-in, when a server needs it, opens in your browser.
       </Typography>
 
       {error && (
@@ -313,6 +356,31 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
         <Alert severity="info" onClose={() => setInfo(null)}>
           {info}
         </Alert>
+      )}
+
+      {DOCS_PRESETS.some((p) => !servers.some((s) => s.preset === p.id)) && (
+        <Card variant="outlined">
+          <CardContent>
+            <Typography variant="subtitle2" sx={{ mb: 1 }}>
+              Documentation servers
+            </Typography>
+            <Stack spacing={1}>
+              {DOCS_PRESETS.filter((p) => !servers.some((s) => s.preset === p.id)).map((p) => (
+                <Stack key={p.id} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography variant="body2">{p.name}</Typography>
+                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                      {p.blurb}
+                    </Typography>
+                  </Box>
+                  <Button size="small" variant="outlined" onClick={() => void addPreset(p.id)}>
+                    Add {p.name}
+                  </Button>
+                </Stack>
+              ))}
+            </Stack>
+          </CardContent>
+        </Card>
       )}
 
       <PluginMcpPresetsSection
@@ -480,6 +548,22 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
               </Typography>
             )}
             {renderAuthBusy(s.id, s.status)}
+            <FormControlLabel
+              sx={{ mt: 1 }}
+              control={
+                <Switch
+                  size="small"
+                  checked={s.docsSearch === true}
+                  disabled={busyId !== null}
+                  onChange={(e) => void toggleDocsSearch(s, e.target.checked)}
+                />
+              }
+              label={<Typography variant="body2">Use for doc search</Typography>}
+            />
+            <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+              Ask and Chat can send your search words to this server. Only its read-only tools are used, and
+              nothing is saved until you click Save as note.
+            </Typography>
           </CardContent>
           <CardActions>
             {s.status === 'authorizing' || busyId === s.id ? (
@@ -536,6 +620,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
           optional and unrelated — you do not need Cursor’s connector for Notion here.
         </Typography>
       </Alert>
+
+      <DocsSearchDialog open={docsOpen} onClose={() => setDocsOpen(false)} />
 
       <Dialog open={addOpen} onClose={() => setAddOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>Add MCP server</DialogTitle>

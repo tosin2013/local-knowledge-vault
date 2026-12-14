@@ -839,6 +839,16 @@ export function createLkvMock(): LkvMock {
       cancelAuth: vi.fn().mockResolvedValue(null),
       listTools: vi.fn().mockResolvedValue([]),
       callTool: vi.fn().mockResolvedValue({ content: [] }),
+      addPreset: vi.fn().mockImplementation((presetId: string) =>
+        Promise.resolve(makeMcpServer(presetId, { preset: presetId as 'context7', name: presetId })),
+      ),
+      setDocsSearch: vi.fn().mockImplementation((id: string, on: boolean) =>
+        Promise.resolve(makeMcpServer(id, { docsSearch: on })),
+      ),
+    },
+    docs: {
+      search: vi.fn().mockResolvedValue({ serverId: 'context7', serverName: 'Context7', results: [], versioned: false, notes: [] }),
+      save: vi.fn().mockImplementation(() => Promise.resolve(makeItem('itm_doc', { title: 'Saved doc' }))),
     },
   }
 }
