@@ -155,7 +155,7 @@ import {
   setDocsSearch,
 } from './mcp-client'
 import { saveDocResult, searchDocs } from './docs-search'
-import { checkLabTask, examCoverage, generateLab, getLab, listLabs, missLabTask, versionLeftovers } from './labs'
+import { checkLabTask, examCoverage, generateLab, getLab, listLabs, missLabTask, suggestLabs, versionLeftovers } from './labs'
 import {
   buildCitationPackForSession,
   writeCitationPackFolder,
@@ -1205,6 +1205,7 @@ function registerIpc(): void {
   ipcMain.handle('labs:list', (_e, project?: string | null) => listLabs(project ?? null))
   ipcMain.handle('labs:get', (_e, id: string) => getLab(String(id ?? '')))
   ipcMain.handle('labs:check', (_e, input: LabCheckInput) => checkLabTask(input))
+  ipcMain.handle('labs:suggest', (_e, project: string) => suggestLabs(String(project ?? '')))
   ipcMain.handle('labs:coverage', (_e, project: string) => examCoverage(String(project ?? '')))
   ipcMain.handle('labs:versionLeftovers', (_e, project: string) => versionLeftovers(String(project ?? '')))
   ipcMain.handle('labs:miss', (_e, id: string, taskIndex: number) => missLabTask(String(id ?? ''), Number(taskIndex)))

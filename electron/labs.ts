@@ -17,6 +17,7 @@
  */
 import { createItem, getDb, getItem, getProjectSettings, listItems, newId, nowIso } from './db'
 import { searchQuery } from './search'
+import { getProjectReadiness } from './readiness'
 import { llmGenerate } from './llm'
 import { teachMissed, parseJsonReply, noteSections } from './teach'
 import type {
@@ -29,6 +30,8 @@ import type {
   LabGenerateResult,
   LabStep,
   LabSummary,
+  LabSuggestion,
+  LabSuggestions,
   LabTask,
   ObjectiveCoverage,
   VersionLeftovers,
@@ -389,4 +392,101 @@ export function versionLeftovers(project: string): VersionLeftovers {
     return v && !sameVersion(v, examVersion) ? [{ id: n.id, title: n.title, version: v }] : []
   })
   return { examVersion, labs, notes }
+}
+
+/* ---- What to practise next (#469) ---- */
+
+export const MAX_SUGGESTIONS = 3
+/** Within this many days of the exam, redoing missed tasks ranks above new topics. */
+export const EXAM_SOON_DAYS = 7
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/**
+ * Suggest what to practise next, from the learner's own data and fixed rules
+ * (no model), so every reason can be checked:
+ *  - an exam objective with no lab, weighted by its Shaky and not-studied notes;
+ *  - an objective with no matching notes: save docs first, never an ungrounded lab;
+ *  - a lab with tasks the learner couldn't do, ranked first close to the exam;
+ *  - a Shaky or not-studied note that no lab cites.
+ * Never says "you're ready" and never predicts a score (same rule as readiness, #420).
+ */
+export function suggestLabs(project: string, now: Date = new Date()): LabSuggestions {
+  const p = (project ?? '').trim()
+  if (!p) return { suggestions: [], notice: 'Pick a project to get suggestions.' }
+  const readiness = getProjectReadiness(p, now)
+  const isSource = (id: string) => {
+    const n = getItem(id)
+    return !!n && n.status !== 'trashed' && !NOT_SOURCES.has(n.kind)
+  }
+  const shaky = new Set(readiness.shaky.map((n) => n.itemId).filter(isSource))
+  const unstudied = new Set(readiness.unstudied.map((n) => n.itemId).filter(isSource))
+  const soon = readiness.daysToExam !== null && readiness.daysToExam >= 0 && readiness.daysToExam <= EXAM_SOON_DAYS
+  const examSoon =
+    soon && readiness.daysToExam !== null ? (readiness.daysToExam === 0 ? 'your exam is today' : `your exam is in ${plural(readiness.daysToExam, 'day')}`) : ''
+  const out: LabSuggestion[] = []
+
+  const coverage = examCoverage(p)
+  coverage.forEach((c, i) => {
+    if (c.labs.length) return
+    const order = -i / 100 // keeps the learner's objective order on ties
+    if (!c.notes.length) {
+      out.push({ kind: 'docs', title: c.objective, query: c.objective, score: 30 + order, reason: 'On your exam objectives, but no notes match it yet. Save some documentation first, then make a lab.' })
+      return
+    }
+    const s = c.notes.filter((n) => shaky.has(n.id)).length
+    const u = c.notes.filter((n) => unstudied.has(n.id)).length
+    const why = s ? `, and ${s} of its notes ${s === 1 ? 'is' : 'are'} Shaky in Study` : u ? `, and ${u} of its notes ${u === 1 ? 'isn’t' : 'aren’t'} studied yet` : ''
+    out.push({ kind: 'objective', title: c.objective, topic: c.objective, score: 50 + 10 * s + 5 * u + order, reason: `On your exam objectives with no lab yet${why}.` })
+  })
+
+  const labs = projectLabs(p)
+  for (const lab of labs) {
+    const missed = lab.tasks.filter((t) => t.status === 'missed').length
+    if (!missed) continue
+    out.push({
+      kind: 'retry',
+      title: labTitle(lab),
+      labId: lab.id,
+      score: 40 + 10 * missed + (soon ? 40 : 0),
+      reason: `${plural(missed, 'task')} you couldn’t do last time${examSoon ? `, and ${examSoon}` : ''}. Try it again.`,
+    })
+  }
+
+  const cited = new Set(labs.flatMap((l) => l.tasks.flatMap((t) => t.steps.map((st) => st.sourceId).filter((x): x is string => !!x))))
+  const inObjective = new Set(coverage.flatMap((c) => (c.labs.length ? [] : c.notes.map((n) => n.id))))
+  for (const [ids, label, score] of [
+    [shaky, 'Shaky in Study', 35],
+    [unstudied, 'Not studied yet', 25],
+  ] as const) {
+    for (const id of ids) {
+      if (cited.has(id) || inObjective.has(id)) continue
+      const title = getItem(id)?.title ?? ''
+      if (!title) continue
+      out.push({ kind: 'weak-note', title, topic: title, score, reason: `${label}, and no lab covers this note.` })
+    }
+  }
+
+  const seen = new Set<string>()
+  const suggestions = out
+    .sort((a, b) => b.score - a.score)
+    .filter((s) => {
+      const key = `${s.kind === 'docs' ? 'd' : 't'}:${s.title.toLowerCase()}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .slice(0, MAX_SUGGESTIONS)
+    .map((s) => ({ ...s, score: Math.round(s.score) }))
+  if (suggestions.length) return { suggestions }
+  const hasNotes = listItems({ project: p }).some((n) => n.status !== 'trashed' && !NOT_SOURCES.has(n.kind))
+  const settings = getProjectSettings(p)
+  return {
+    suggestions: [],
+    notice: !hasNotes
+      ? `Add notes to ${p} first: labs are made from your notes.`
+      : !(settings.examObjectives ?? []).length
+        ? 'Nothing stands out yet. Paste your exam’s objectives to see which have no lab, or study a few notes so Vault can spot weak ones.'
+        : 'Every objective has a lab and nothing is marked missed or weak. Redo a lab at exam pace, or study more notes.',
+  }
 }

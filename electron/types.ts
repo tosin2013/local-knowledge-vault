@@ -1329,6 +1329,29 @@ export interface VersionLeftovers {
   notes: Array<{ id: string; title: string; version: string }>
 }
 
+/** A lab Vault suggests practising next, and why (#469). Ranked by fixed rules, no model. */
+export interface LabSuggestion {
+  /** objective: an exam objective with no lab; docs: an objective with no notes yet;
+   *  retry: a lab with tasks the learner couldn't do; weak-note: a Shaky or not-studied note no lab covers. */
+  kind: 'objective' | 'docs' | 'retry' | 'weak-note'
+  title: string
+  /** One plain sentence: the facts behind the suggestion. */
+  reason: string
+  /** For objective and weak-note: the topic to make a lab for. */
+  topic?: string
+  /** For retry: the lab to open again. */
+  labId?: string
+  /** For docs: what to search the docs for. */
+  query?: string
+  score: number
+}
+
+export interface LabSuggestions {
+  suggestions: LabSuggestion[]
+  /** When there's nothing to suggest: what to add first. */
+  notice?: string
+}
+
 /* ---- Documentation search over MCP (#463) ---- */
 
 export interface DocsSearchInput {
