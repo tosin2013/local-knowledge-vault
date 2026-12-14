@@ -4,6 +4,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AskGroundedInput,
+  Lab,
+  LabCheckInput,
+  LabCheckResult,
+  LabGenerateInput,
+  LabGenerateResult,
+  LabSummary,
   AskGroundedResult,
   BookImportResult,
   ChatMessage,
@@ -352,6 +358,9 @@ const api = {
     /** "Ask multiple-choice questions as multiple choice" for a project (#324). */
     setMultipleChoice: (name: string, on: boolean): Promise<ProjectSettings> =>
       ipcRenderer.invoke('projects:setMultipleChoice', name, on),
+    /** What the project's exam runs on, e.g. "OpenShift" "4.21" (#464); empty clears. */
+    setExamVersion: (name: string, product: string | null, version: string | null): Promise<ProjectSettings> =>
+      ipcRenderer.invoke('projects:setExamVersion', name, product, version),
   },
   citationPack: {
     export: (input: CitationPackExportInput): Promise<CitationPackExportResult> =>
@@ -513,6 +522,14 @@ const api = {
   docs: {
     search: (input: DocsSearchInput): Promise<DocsSearchResponse> => ipcRenderer.invoke('docs:search', input),
     save: (input: DocsSaveInput): Promise<Item> => ipcRenderer.invoke('docs:save', input),
+  },
+  /** Hands-on labs from a project's notes (#464). Vault never runs the commands. */
+  labs: {
+    generate: (input: LabGenerateInput): Promise<LabGenerateResult> => ipcRenderer.invoke('labs:generate', input),
+    list: (project?: string | null): Promise<LabSummary[]> => ipcRenderer.invoke('labs:list', project ?? null),
+    get: (id: string): Promise<Lab | null> => ipcRenderer.invoke('labs:get', id),
+    check: (input: LabCheckInput): Promise<LabCheckResult> => ipcRenderer.invoke('labs:check', input),
+    miss: (id: string, taskIndex: number): Promise<{ lab: Lab; cards: number }> => ipcRenderer.invoke('labs:miss', id, taskIndex),
   },
 }
 

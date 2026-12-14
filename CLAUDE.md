@@ -100,6 +100,8 @@ personas, URL auto-tag and the HTTP bridge.
 - `mcp-client.ts`: Streamable HTTP MCP client with OAuth (Notion, Context7 and Red Hat Documentation presets).
 - `docs-search.ts`: searches documentation MCP servers the user enabled, using read-only tools only.
   Results become ordinary notes only through Save as note, so the grounding contract is unchanged (#463).
+- `labs.ts`: hands-on labs (#464) from a project's notes; solution steps cite a sent note or say "Not in
+  your notes". Saved as a `lab` note plus a `labs` row. It never runs commands; checks compare pasted output.
 - `bridge-server.ts`: a bearer-token-authenticated loopback HTTP API on `127.0.0.1:8765`
   (`/health`, `/v1/projects`, `/v1/ask`) used by the Obsidian plugin in `bridges/obsidian-vault/`.
   Token is generated at `<userData>/lkv-bridge-token` (0600); `/v1/*` require `Authorization:

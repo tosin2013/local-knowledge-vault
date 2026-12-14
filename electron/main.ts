@@ -39,6 +39,7 @@ import {
   setMediaState,
   setProjectExamDate,
   setProjectMultipleChoice,
+  setProjectExamVersion,
   restoreItem,
   removeSampleNotes,
   trashItem,
@@ -153,6 +154,7 @@ import {
   setDocsSearch,
 } from './mcp-client'
 import { saveDocResult, searchDocs } from './docs-search'
+import { checkLabTask, generateLab, getLab, listLabs, missLabTask } from './labs'
 import {
   buildCitationPackForSession,
   writeCitationPackFolder,
@@ -222,6 +224,8 @@ import type {
   McpCallToolInput,
   McpPresetId,
   DocsSaveInput,
+  LabCheckInput,
+  LabGenerateInput,
   DocsSearchInput,
   MenuAction,
   PersonalityExportInput,
@@ -906,6 +910,9 @@ function registerIpc(): void {
   ipcMain.handle('projects:setMultipleChoice', (_e, name: string, on: boolean) =>
     setProjectMultipleChoice(String(name ?? ''), on !== false)
   )
+  ipcMain.handle('projects:setExamVersion', (_e, name: string, product: string | null, version: string | null) =>
+    setProjectExamVersion(String(name ?? ''), product ?? null, version ?? null)
+  )
   ipcMain.handle('projects:setExamDate', (_e, name: string, examDate: string | null) =>
     setProjectExamDate(String(name ?? ''), examDate ?? null)
   )
@@ -1190,6 +1197,11 @@ function registerIpc(): void {
   // Documentation search over MCP, then save as note (#463)
   ipcMain.handle('docs:search', (_e, input: DocsSearchInput) => searchDocs(input))
   ipcMain.handle('docs:save', (_e, input: DocsSaveInput) => saveDocResult(input))
+  ipcMain.handle('labs:generate', (_e, input: LabGenerateInput) => generateLab(input))
+  ipcMain.handle('labs:list', (_e, project?: string | null) => listLabs(project ?? null))
+  ipcMain.handle('labs:get', (_e, id: string) => getLab(String(id ?? '')))
+  ipcMain.handle('labs:check', (_e, input: LabCheckInput) => checkLabTask(input))
+  ipcMain.handle('labs:miss', (_e, id: string, taskIndex: number) => missLabTask(String(id ?? ''), Number(taskIndex)))
 
 }
 

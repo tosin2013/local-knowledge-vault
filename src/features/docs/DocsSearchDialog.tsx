@@ -29,6 +29,10 @@ export interface DocsSearchDialogProps {
   project?: string
   /** Shown after a save: put the question back in the composer so the next answer can cite the new note. */
   onAskAgain?: () => void
+  /** Prefills Product, e.g. the exam's product from a lab (#464). */
+  initialProduct?: string
+  /** The exam's version (#464): prefills Version, which the user can change to search a newer one. */
+  examVersion?: string
 }
 
 /** Servers the user allowed for doc search (#463). */
@@ -45,7 +49,7 @@ export async function listDocsServers(): Promise<McpServerSummary[]> {
  * Search a documentation MCP server and save results as notes (#463). Nothing is
  * saved without a click, and the user is told their search words go to the server.
  */
-export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAgain }: DocsSearchDialogProps) {
+export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAgain, initialProduct, examVersion }: DocsSearchDialogProps) {
   const [servers, setServers] = useState<McpServerSummary[]>([])
   const [serverId, setServerId] = useState('')
   const [query, setQuery] = useState('')
@@ -60,6 +64,8 @@ export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAg
   useEffect(() => {
     if (!open) return
     setQuery(initialQuery ?? '')
+    if (initialProduct) setProduct(initialProduct)
+    if (examVersion) setVersion(examVersion)
     setResponse(null)
     setSaved({})
     setError(null)
@@ -67,7 +73,7 @@ export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAg
       setServers(list)
       setServerId((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ''))
     })
-  }, [open, initialQuery])
+  }, [open, initialQuery, initialProduct, examVersion])
 
   const server = servers.find((s) => s.id === serverId)
   const needsProduct = server?.preset === 'context7'
@@ -156,7 +162,13 @@ export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAg
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
                 placeholder="v1.33"
-                helperText="Optional. Use your exam's version."
+                helperText={
+                  examVersion
+                    ? version.trim() === examVersion
+                      ? `Your exam's version. Change it to search a newer one.`
+                      : `Your exam is ${examVersion}.`
+                    : "Optional. Use your exam's version."
+                }
               />
             </Stack>
             <TextField

@@ -41,6 +41,10 @@ export interface ProjectSettings {
   examDate: string | null
   /** "Ask multiple-choice questions as multiple choice" (#324); on by default. */
   multipleChoice: boolean
+  /** The product the exam runs on, e.g. "OpenShift" (#464). Doc searches from labs default to it. */
+  examProduct?: string | null
+  /** The product version the exam runs on, e.g. "4.21", entered from the exam page (#464). */
+  examVersion?: string | null
 }
 
 /** Result of a project rename/merge/delete (count of notes affected). */
@@ -1220,6 +1224,92 @@ export interface McpCallToolInput {
 export interface McpCallToolResult {
   content: unknown
   isError?: boolean
+}
+
+/* ---- Hands-on labs (#464) ---- */
+
+/** One solution step. `sourceId` null means the notes don't cover it ("Not in your notes"). */
+export interface LabStep {
+  text: string
+  sourceId: string | null
+  sourceTitle?: string
+  /** The version a saved documentation page was for (its "From: … · version X" line), if any. */
+  noteVersion?: string | null
+}
+
+/** A command the learner runs, and text its output should contain (one line per expected piece). */
+export interface LabCheck {
+  command: string
+  expect: string
+}
+
+export type LabTaskStatus = 'todo' | 'done' | 'missed'
+
+export interface LabTask {
+  title: string
+  hint: string
+  steps: LabStep[]
+  check: LabCheck | null
+  status: LabTaskStatus
+  /** The last output the learner pasted for the check. */
+  lastOutput?: string
+}
+
+export interface Lab {
+  id: string
+  /** The `lab` note that holds the readable lab. */
+  itemId: string
+  project: string | null
+  topic: string
+  scenario: string
+  minutes: number
+  /** The exam product and version when the lab was made, for doc searches. */
+  examProduct?: string | null
+  examVersion?: string | null
+  tasks: LabTask[]
+  createdAt: string
+}
+
+export interface LabSummary {
+  id: string
+  itemId: string
+  title: string
+  topic: string
+  project: string | null
+  createdAt: string
+  done: number
+  total: number
+}
+
+export interface LabGenerateInput {
+  project: string
+  /** Optional topic, e.g. "Services and networking". Empty means the whole project. */
+  topic?: string
+}
+
+export interface LabGenerateResult {
+  lab: Lab | null
+  /** No notes to build a lab from. */
+  notFound?: boolean
+  /** No model answered. */
+  offline?: boolean
+  notice?: string
+}
+
+export interface LabCheckInput {
+  labId: string
+  taskIndex: number
+  /** What the learner's check command printed. */
+  output: string
+}
+
+export interface LabCheckResult {
+  pass: boolean
+  /** Plain-language result. */
+  say: string
+  /** Expected pieces the output didn't contain. */
+  missing: string[]
+  lab: Lab
 }
 
 /* ---- Documentation search over MCP (#463) ---- */

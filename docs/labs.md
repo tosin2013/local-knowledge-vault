@@ -1,0 +1,58 @@
+# Hands-on labs
+
+Some exams are taken on a live system: you get tasks and a timer, and you type the commands yourself.
+Examples are CKA, CKAD and CKS for Kubernetes, RHCSA and RHCE for Red Hat Enterprise Linux, and
+EX280 for OpenShift. Flashcards and multiple-choice tests aren't enough for these. A lab is closer
+to the real thing: a short scenario, tasks to do on your own practice system, a check for each task,
+and a time budget.
+
+Labs are made from your notes. Every solution step names the note it came from, or says
+**Not in your notes**. Vault never guesses a step it can't back up.
+
+**Vault never runs commands.** You work on your own practice system, such as kind, minikube,
+OpenShift Local or a RHEL virtual machine. When a task has a check, you run the check command
+yourself and paste what it prints. Vault compares it with what the task expects.
+
+## Set up the exam
+
+1. Open **Study → Labs** and pick the project for your exam, for example `CKA`.
+2. Enter **Exam product** and **Exam version** from the exam's official page, for example
+   `Kubernetes` and `v1.33`, then press **Save**. Vault doesn't guess the version.
+
+The version is used in three places:
+- The model is told which exam the lab is for.
+- **Search the docs** from a lab starts with your exam's product and version. Change the version
+  in the search to look at a newer one; results are labeled with the version they show.
+- A solution step that cites a saved documentation page for another version is marked, for
+  example "From v1.35 docs; your exam is v1.33".
+
+## Make and do a lab
+
+1. Optionally type a **Topic**, for example "Services and networking". Without one, the lab uses
+   the whole project.
+2. Press **Make a lab**. The lab is also saved as a `lab` note in the project, with its solutions
+   at the end.
+3. Press **Start timer** to practise at exam pace.
+4. For each task:
+   - **Show hint** gives a nudge without the answer.
+   - **Show solution** lists the steps. Click a step's note to open it. For a step marked **Not in
+     your notes**, **Search the docs** looks it up on a documentation server you turned on (see
+     [Search the docs](docs-search.md)). Save the page as a note and the next lab can cite it.
+   - **Check**: run the command shown and paste its output. Vault marks the task done, or says
+     which expected text is missing.
+   - **I couldn't do it** marks the task missed. The notes behind it come back in Study as cards
+     that are due now, like quiz misses.
+
+Without an AI model, Vault makes a simpler lab from the commands in your notes: one task per
+section that has commands, with no checks.
+
+## Limits
+
+- Labs only use your notes. Save the documentation you need first; see [Search the docs](docs-search.md).
+- A check compares text. It can't tell if a resource works, only that the output contains what
+  the task expects.
+- Not yet: coverage against the exam's public objectives, and a list of labs tied to an old exam
+  version when you change it.
+
+Exam rules: labs are written from your notes and public documentation, never from real exam
+questions. Don't save, share or recreate exam content.
