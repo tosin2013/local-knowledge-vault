@@ -876,6 +876,7 @@ export function createLkvMock(): LkvMock {
       check: vi.fn().mockRejectedValue(new Error('no lab')),
       miss: vi.fn().mockRejectedValue(new Error('no lab')),
       coverage: vi.fn().mockResolvedValue([]),
+      suggest: vi.fn().mockResolvedValue({ suggestions: [], notice: 'Nothing stands out yet.' }),
       versionLeftovers: vi.fn().mockResolvedValue({ examVersion: null, labs: [], notes: [] }),
     },
   }

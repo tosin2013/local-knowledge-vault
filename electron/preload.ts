@@ -4,6 +4,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AskGroundedInput,
+  LabSuggestions,
   ObjectiveCoverage,
   VersionLeftovers,
   Lab,
@@ -534,6 +535,8 @@ const api = {
     list: (project?: string | null): Promise<LabSummary[]> => ipcRenderer.invoke('labs:list', project ?? null),
     get: (id: string): Promise<Lab | null> => ipcRenderer.invoke('labs:get', id),
     check: (input: LabCheckInput): Promise<LabCheckResult> => ipcRenderer.invoke('labs:check', input),
+    /** What to practise next, with reasons (#469). Fixed rules, no model. */
+    suggest: (project: string): Promise<LabSuggestions> => ipcRenderer.invoke('labs:suggest', project),
     /** Each exam objective with the labs and notes that cover it. */
     coverage: (project: string): Promise<ObjectiveCoverage[]> => ipcRenderer.invoke('labs:coverage', project),
     /** Labs and saved doc pages made for a version other than the exam's. */

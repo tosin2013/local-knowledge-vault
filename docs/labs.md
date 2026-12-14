@@ -64,6 +64,22 @@ your notes may show as a gap.
 Without an AI model, Vault makes a simpler lab from the commands in your notes: one task per
 section that has commands, with no checks.
 
+## Not sure what to practise?
+
+Press **Suggest a lab**. Vault suggests up to three things, each with the reason, and a button to
+act on it:
+
+| Suggestion | When | Button |
+|---|---|---|
+| An exam objective with no lab | It has notes; ranked higher when those notes are Shaky or not studied in Study | **Make this lab** |
+| A lab to redo | It has tasks you marked "I couldn't do it"; ranked first in the last 7 days before the exam | **Open the lab** |
+| A weak note | It's Shaky or not studied, and no lab cites it | **Make this lab** |
+| Save documentation first | An objective has no matching notes, so a lab couldn't be grounded | **Search the docs** |
+
+Suggestions come from fixed rules over your own objectives, notes and Study history; no AI model
+chooses them, so the same data always gives the same suggestions. Vault never says you're ready
+and never predicts a score.
+
 ## Limits
 
 - Labs only use your notes. Save the documentation you need first; see [Search the docs](docs-search.md).

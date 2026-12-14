@@ -17,7 +17,8 @@ import {
 } from '@mui/material'
 import ScienceIcon from '@mui/icons-material/Science'
 import TimerIcon from '@mui/icons-material/Timer'
-import type { Lab, LabStep, LabSummary, LabTask, ObjectiveCoverage, VersionLeftovers } from '../../../electron/types'
+import TipsAndUpdatesIcon from '@mui/icons-material/TipsAndUpdates'
+import type { Lab, LabStep, LabSuggestions, LabSummary, LabTask, ObjectiveCoverage, VersionLeftovers } from '../../../electron/types'
 import { ProjectSelect } from '../ProjectSelect'
 import { DocsSearchDialog, listDocsServers } from '../docs/DocsSearchDialog'
 
@@ -391,6 +392,73 @@ export function ObjectivesPanel({
   )
 }
 
+/** What to practise next (#469): ranked by fixed rules from the learner's own data, each with its reason. */
+function SuggestionsCard({
+  result,
+  busy,
+  hasDocs,
+  onMakeLab,
+  onOpenLab,
+  onSearchDocs,
+  onClose,
+}: {
+  result: LabSuggestions
+  busy: boolean
+  hasDocs: boolean
+  onMakeLab: (topic: string) => void
+  onOpenLab: (id: string) => void
+  onSearchDocs: (query: string) => void
+  onClose: () => void
+}) {
+  return (
+    <Card variant="outlined" data-testid="lab-suggestions">
+      <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, flex: 1 }}>
+            What to practise next
+          </Typography>
+          <Button size="small" onClick={onClose}>
+            Close
+          </Button>
+        </Stack>
+        {result.notice && <Typography variant="body2">{result.notice}</Typography>}
+        {result.suggestions.map((s, i) => (
+          <Box key={`${s.kind}-${s.title}`} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <Box sx={{ flex: 1, minWidth: 220 }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {i + 1}. {s.title}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {s.reason}
+              </Typography>
+            </Box>
+            {s.kind === 'retry' && s.labId && (
+              <Button size="small" variant="outlined" onClick={() => onOpenLab(s.labId!)}>
+                Open the lab
+              </Button>
+            )}
+            {(s.kind === 'objective' || s.kind === 'weak-note') && s.topic && (
+              <Button size="small" variant="outlined" disabled={busy} onClick={() => onMakeLab(s.topic!)}>
+                Make this lab
+              </Button>
+            )}
+            {s.kind === 'docs' &&
+              (hasDocs ? (
+                <Button size="small" variant="outlined" onClick={() => onSearchDocs(s.query ?? s.title)}>
+                  Search the docs
+                </Button>
+              ) : (
+                <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 220 }}>
+                  Turn on doc search in Plugins → MCP connections to look this up.
+                </Typography>
+              ))}
+          </Box>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
 /** Labs and saved doc pages for another exam version (#464), listed after the version changes. */
 function VersionLeftoversNotice({ leftovers, onOpenLab, onOpenNote }: { leftovers: VersionLeftovers | null; onOpenLab: (id: string) => void; onOpenNote?: (id: string) => void }) {
   if (!leftovers || (!leftovers.labs.length && !leftovers.notes.length)) return null
@@ -429,6 +497,7 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
   const [hasDocs, setHasDocs] = useState(false)
   const [coverageKey, setCoverageKey] = useState(0)
   const [leftovers, setLeftovers] = useState<VersionLeftovers | null>(null)
+  const [suggestions, setSuggestions] = useState<LabSuggestions | null>(null)
   const countdown = useCountdown(lab?.minutes ?? 0, startedAt)
 
   const refresh = useCallback(async () => {
@@ -443,8 +512,17 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
   useEffect(() => {
     setLab(null)
     setNotice(null)
+    setSuggestions(null)
     void refresh()
   }, [refresh])
+  const suggest = async () => {
+    setNotice(null)
+    try {
+      setSuggestions(await window.lkv.labs.suggest(project))
+    } catch (e) {
+      setNotice({ severity: 'error', text: e instanceof Error ? e.message : String(e) })
+    }
+  }
   useEffect(() => {
     void listDocsServers().then((s) => setHasDocs(s.length > 0))
   }, [])
@@ -471,6 +549,7 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
         if (r.notice) setNotice({ severity: 'info', text: r.notice })
         void refresh()
         setCoverageKey((k) => k + 1)
+        setSuggestions(null)
       } else setNotice({ severity: 'warning', text: r.notice ?? 'Couldn’t make a lab from these notes.' })
     } catch (e) {
       setNotice({ severity: 'error', text: e instanceof Error ? e.message : String(e) })
@@ -513,9 +592,26 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
           <Button variant="contained" startIcon={busy ? <CircularProgress size={16} /> : <ScienceIcon />} disabled={busy} onClick={() => void make()}>
             {busy ? 'Making a lab…' : 'Make a lab'}
           </Button>
+          <Button startIcon={<TipsAndUpdatesIcon />} disabled={busy} onClick={() => void suggest()}>
+            Suggest a lab
+          </Button>
         </Stack>
       )}
       {notice && <Alert severity={notice.severity}>{notice.text}</Alert>}
+      {!lab && suggestions && (
+        <SuggestionsCard
+          result={suggestions}
+          busy={busy}
+          hasDocs={hasDocs}
+          onMakeLab={(t) => {
+            setTopic(t)
+            void make(t)
+          }}
+          onOpenLab={(id) => void open(id)}
+          onSearchDocs={(q) => setDocsQuery(q)}
+          onClose={() => setSuggestions(null)}
+        />
+      )}
       {!lab && <VersionLeftoversNotice leftovers={leftovers} onOpenLab={(id) => void open(id)} onOpenNote={onOpenNote} />}
       {!lab && project && (
         <ObjectivesPanel

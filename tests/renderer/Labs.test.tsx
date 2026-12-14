@@ -229,6 +229,63 @@ describe('Exam objectives and versions (#464)', () => {
   })
 })
 
+describe('Suggest a lab (#469)', () => {
+  const SUGGESTED = {
+    suggestions: [
+      { kind: 'retry' as const, title: 'Lab: Services', labId: 'lab_1', score: 90, reason: '1 task you couldn’t do last time, and your exam is in 3 days. Try it again.' },
+      { kind: 'objective' as const, title: 'Configure network policies', topic: 'Configure network policies', score: 60, reason: 'On your exam objectives with no lab yet, and 1 of its notes is Shaky in Study.' },
+      { kind: 'docs' as const, title: 'Back up etcd', query: 'Back up etcd', score: 30, reason: 'On your exam objectives, but no notes match it yet. Save some documentation first, then make a lab.' },
+    ],
+  }
+
+  it('shows ranked suggestions with reasons and acts on each in one click', async () => {
+    const lkv = setup()
+    lkv.mcp.listServers.mockResolvedValue([makeMcpServer('context7', { name: 'Context7', preset: 'context7', docsSearch: true, status: 'connected' })])
+    lkv.labs.suggest.mockResolvedValue(SUGGESTED)
+    lkv.labs.generate.mockResolvedValue({ lab: LAB })
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a lab' }))
+    const card = await screen.findByTestId('lab-suggestions')
+    expect(lkv.labs.suggest).toHaveBeenCalledWith('CKA')
+    expect(within(card).getByText('1. Lab: Services')).toBeInTheDocument()
+    expect(within(card).getByText(/your exam is in 3 days/)).toBeInTheDocument()
+    expect(within(card).getByText(/1 of its notes is Shaky/)).toBeInTheDocument()
+
+    fireEvent.click(await within(card).findByRole('button', { name: 'Search the docs' }))
+    expect(((await screen.findByLabelText(/What to look up/)) as HTMLInputElement).value).toBe('Back up etcd')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    fireEvent.click(await within(screen.getByTestId('lab-suggestions')).findByRole('button', { name: 'Make this lab' }))
+    await screen.findByTestId('lab-open')
+    expect(lkv.labs.generate).toHaveBeenCalledWith({ project: 'CKA', topic: 'Configure network policies' })
+    expect(screen.queryByTestId('lab-suggestions')).toBeNull()
+  })
+
+  it('opens a lab to retry missed tasks', async () => {
+    const lkv = setup()
+    lkv.labs.suggest.mockResolvedValue(SUGGESTED)
+    lkv.labs.get.mockResolvedValue(LAB)
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a lab' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the lab' }))
+    expect(await screen.findByTestId('lab-open')).toBeInTheDocument()
+    expect(lkv.labs.get).toHaveBeenCalledWith('lab_1')
+  })
+
+  it('explains how to turn on doc search, and shows a notice when nothing stands out', async () => {
+    const lkv = setup()
+    lkv.labs.suggest.mockResolvedValueOnce(SUGGESTED).mockResolvedValueOnce({ suggestions: [], notice: 'Nothing stands out yet. Paste your exam’s objectives.' })
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a lab' }))
+    const card = await screen.findByTestId('lab-suggestions')
+    expect(within(card).getByText(/Turn on doc search in Plugins → MCP connections/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a lab' }))
+    expect(await screen.findByText(/Nothing stands out yet/)).toBeInTheDocument()
+    fireEvent.click(within(screen.getByTestId('lab-suggestions')).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('lab-suggestions')).toBeNull()
+  })
+})
+
 describe('DocsSearchDialog exam version (#464)', () => {
   it('tells the user when the version differs from the exam', async () => {
     lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { name: 'Context7', preset: 'context7', docsSearch: true, status: 'connected' })])
