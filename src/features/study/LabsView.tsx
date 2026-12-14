@@ -17,7 +17,7 @@ import {
 } from '@mui/material'
 import ScienceIcon from '@mui/icons-material/Science'
 import TimerIcon from '@mui/icons-material/Timer'
-import type { Lab, LabStep, LabSummary, LabTask } from '../../../electron/types'
+import type { Lab, LabStep, LabSummary, LabTask, ObjectiveCoverage, VersionLeftovers } from '../../../electron/types'
 import { ProjectSelect } from '../ProjectSelect'
 import { DocsSearchDialog, listDocsServers } from '../docs/DocsSearchDialog'
 
@@ -257,6 +257,162 @@ function TaskCard({
 }
 
 /**
+ * The exam's public objectives (#464), pasted by the learner, with the labs and
+ * notes that cover each one. An objective with no lab offers to make one for it.
+ */
+export function ObjectivesPanel({
+  project,
+  refreshKey,
+  busy,
+  onMakeLab,
+  onOpenLab,
+  onOpenNote,
+}: {
+  project: string
+  refreshKey: number
+  busy: boolean
+  onMakeLab: (topic: string) => void
+  onOpenLab: (id: string) => void
+  onOpenNote?: (id: string) => void
+}) {
+  const [coverage, setCoverage] = useState<ObjectiveCoverage[] | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setCoverage(null)
+    if (!project || !window.lkv?.labs?.coverage) return
+    window.lkv.labs
+      .coverage(project)
+      .then((c) => {
+        if (alive) setCoverage(c)
+      })
+      .catch(() => {
+        if (alive) setCoverage([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [project, refreshKey])
+
+  if (!project || coverage === null) return null
+  const save = async () => {
+    setError(null)
+    try {
+      await window.lkv.projects.setExamObjectives(project, draft)
+      setEditing(false)
+      setCoverage(await window.lkv.labs.coverage(project))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const startEdit = () => {
+    setDraft(coverage.map((c) => c.objective).join('\n'))
+    setEditing(true)
+  }
+  const gaps = coverage.filter((c) => !c.labs.length).length
+  return (
+    <Card variant="outlined" data-testid="exam-objectives">
+      <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, flex: 1 }}>
+            Exam objectives
+          </Typography>
+          {coverage.length > 0 && !editing && (
+            <>
+              <Typography variant="body2" color="text.secondary">
+                {gaps ? `${gaps} of ${coverage.length} without a lab` : `All ${coverage.length} have a lab`}
+              </Typography>
+              <Button size="small" onClick={startEdit}>
+                Edit
+              </Button>
+            </>
+          )}
+        </Stack>
+        {editing || coverage.length === 0 ? (
+          <>
+            <Typography variant="body2" color="text.secondary">
+              Paste the exam’s public objectives from its official page, one per line. Vault shows which ones have a lab and
+              which have notes. It doesn’t look up or guess the objectives.
+            </Typography>
+            <TextField
+              size="small"
+              multiline
+              minRows={3}
+              label="Objectives, one per line"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <Stack direction="row" spacing={1}>
+              <Button size="small" variant="outlined" disabled={!editing && !draft.trim()} onClick={() => void save()}>
+                Save objectives
+              </Button>
+              {editing && (
+                <Button size="small" onClick={() => setEditing(false)}>
+                  Cancel
+                </Button>
+              )}
+            </Stack>
+          </>
+        ) : (
+          <List dense aria-label="Exam objectives" disablePadding>
+            {coverage.map((c) => (
+              <Box component="li" key={c.objective} sx={{ listStyle: 'none', py: 0.5 }}>
+                <Typography variant="body2">{c.objective}</Typography>
+                <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 0.25 }}>
+                  {c.labs.map((l) => (
+                    <Chip key={l.id} size="small" color="success" variant="outlined" label={l.title} onClick={() => onOpenLab(l.id)} />
+                  ))}
+                  {!c.labs.length && (
+                    <>
+                      <Chip size="small" color="warning" label="No lab yet" />
+                      <Button size="small" disabled={busy} onClick={() => onMakeLab(c.objective)}>
+                        Make a lab
+                      </Button>
+                    </>
+                  )}
+                  {c.notes.length ? (
+                    c.notes.map((n) => <Chip key={n.id} size="small" variant="outlined" label={n.title} onClick={onOpenNote ? () => onOpenNote(n.id) : undefined} />)
+                  ) : (
+                    <Typography variant="caption" color="text.secondary">
+                      No notes match
+                    </Typography>
+                  )}
+                </Stack>
+              </Box>
+            ))}
+          </List>
+        )}
+        {error && <Alert severity="error">{error}</Alert>}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Labs and saved doc pages for another exam version (#464), listed after the version changes. */
+function VersionLeftoversNotice({ leftovers, onOpenLab, onOpenNote }: { leftovers: VersionLeftovers | null; onOpenLab: (id: string) => void; onOpenNote?: (id: string) => void }) {
+  if (!leftovers || (!leftovers.labs.length && !leftovers.notes.length)) return null
+  return (
+    <Alert severity="warning" data-testid="version-leftovers">
+      <Typography variant="body2" sx={{ mb: 0.5 }}>
+        Your exam is {leftovers.examVersion}. These were made for another version; redo the labs and check the pages before
+        relying on them.
+      </Typography>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        {leftovers.labs.map((l) => (
+          <Chip key={l.id} size="small" label={`${l.title} · ${l.version}`} onClick={() => onOpenLab(l.id)} />
+        ))}
+        {leftovers.notes.map((n) => (
+          <Chip key={n.id} size="small" variant="outlined" label={`${n.title} · ${n.version} docs`} onClick={onOpenNote ? () => onOpenNote(n.id) : undefined} />
+        ))}
+      </Stack>
+    </Alert>
+  )
+}
+
+/**
  * Hands-on labs (#464): practice tasks for exams you take on a live system,
  * made from a project's notes. Every solution step cites a note or says "Not in
  * your notes". You work on your own practice system; Vault never runs commands.
@@ -271,6 +427,8 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [docsQuery, setDocsQuery] = useState<string | null>(null)
   const [hasDocs, setHasDocs] = useState(false)
+  const [coverageKey, setCoverageKey] = useState(0)
+  const [leftovers, setLeftovers] = useState<VersionLeftovers | null>(null)
   const countdown = useCountdown(lab?.minutes ?? 0, startedAt)
 
   const refresh = useCallback(async () => {
@@ -290,17 +448,29 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
   useEffect(() => {
     void listDocsServers().then((s) => setHasDocs(s.length > 0))
   }, [])
+  const loadLeftovers = useCallback(async () => {
+    if (!project || !window.lkv?.labs?.versionLeftovers) return setLeftovers(null)
+    try {
+      setLeftovers(await window.lkv.labs.versionLeftovers(project))
+    } catch {
+      setLeftovers(null)
+    }
+  }, [project])
+  useEffect(() => {
+    void loadLeftovers()
+  }, [loadLeftovers, exam.version])
 
-  const make = async () => {
+  const make = async (forTopic = topic) => {
     setBusy(true)
     setNotice(null)
     try {
-      const r = await window.lkv.labs.generate({ project, topic: topic.trim() || undefined })
+      const r = await window.lkv.labs.generate({ project, topic: forTopic.trim() || undefined })
       if (r.lab) {
         setLab(r.lab)
         setStartedAt(null)
         if (r.notice) setNotice({ severity: 'info', text: r.notice })
         void refresh()
+        setCoverageKey((k) => k + 1)
       } else setNotice({ severity: 'warning', text: r.notice ?? 'Couldn’t make a lab from these notes.' })
     } catch (e) {
       setNotice({ severity: 'error', text: e instanceof Error ? e.message : String(e) })
@@ -319,6 +489,10 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
   const onLab = (next: Lab) => {
     setLab(next)
     void refresh()
+  }
+  const back = () => {
+    setLab(null)
+    setCoverageKey((k) => k + 1)
   }
 
   return (
@@ -342,11 +516,25 @@ export function LabsView({ project, onProjectChange, onOpenNote }: LabsViewProps
         </Stack>
       )}
       {notice && <Alert severity={notice.severity}>{notice.text}</Alert>}
+      {!lab && <VersionLeftoversNotice leftovers={leftovers} onOpenLab={(id) => void open(id)} onOpenNote={onOpenNote} />}
+      {!lab && project && (
+        <ObjectivesPanel
+          project={project}
+          refreshKey={coverageKey}
+          busy={busy}
+          onMakeLab={(t) => {
+            setTopic(t)
+            void make(t)
+          }}
+          onOpenLab={(id) => void open(id)}
+          onOpenNote={onOpenNote}
+        />
+      )}
 
       {lab ? (
         <Stack spacing={1.5} data-testid="lab-open">
           <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Button size="small" onClick={() => setLab(null)}>
+            <Button size="small" onClick={back}>
               ← All labs
             </Button>
             <Typography variant="h6" sx={{ flex: 1 }}>

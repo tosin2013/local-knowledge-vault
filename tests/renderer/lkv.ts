@@ -735,6 +735,16 @@ export function createLkvMock(): LkvMock {
         .mockImplementation((name: string, on: boolean) =>
           Promise.resolve({ name, examDate: null, multipleChoice: on, examProduct: null, examVersion: null }),
         ),
+      setExamObjectives: vi
+        .fn()
+        .mockImplementation((name: string, text: string | null) =>
+          Promise.resolve({
+            name,
+            examDate: null,
+            multipleChoice: true,
+            examObjectives: (text ?? '').split('\n').map((x) => x.trim()).filter(Boolean),
+          }),
+        ),
       setExamVersion: vi
         .fn()
         .mockImplementation((name: string, product: string | null, version: string | null) =>
@@ -865,6 +875,8 @@ export function createLkvMock(): LkvMock {
       get: vi.fn().mockResolvedValue(null),
       check: vi.fn().mockRejectedValue(new Error('no lab')),
       miss: vi.fn().mockRejectedValue(new Error('no lab')),
+      coverage: vi.fn().mockResolvedValue([]),
+      versionLeftovers: vi.fn().mockResolvedValue({ examVersion: null, labs: [], notes: [] }),
     },
   }
 }

@@ -349,6 +349,7 @@ async function main(): Promise<void> {
     'docs:search', 'docs:save',
     // hands-on labs (#464)
     'projects:setExamVersion', 'labs:generate', 'labs:list', 'labs:get', 'labs:check', 'labs:miss',
+    'projects:setExamObjectives', 'labs:coverage', 'labs:versionLeftovers',
   ]
 
   for (const h of expectedHandlers) {

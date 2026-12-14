@@ -19,7 +19,20 @@ import { createItem, getDb, getItem, getProjectSettings, listItems, newId, nowIs
 import { searchQuery } from './search'
 import { llmGenerate } from './llm'
 import { teachMissed, parseJsonReply, noteSections } from './teach'
-import type { Item, Lab, LabCheck, LabCheckInput, LabCheckResult, LabGenerateInput, LabGenerateResult, LabStep, LabSummary, LabTask } from './types'
+import type {
+  Item,
+  Lab,
+  LabCheck,
+  LabCheckInput,
+  LabCheckResult,
+  LabGenerateInput,
+  LabGenerateResult,
+  LabStep,
+  LabSummary,
+  LabTask,
+  ObjectiveCoverage,
+  VersionLeftovers,
+} from './types'
 
 export const LAB_KIND = 'lab'
 export const NOT_IN_NOTES_STEP = 'Not in your notes'
@@ -294,4 +307,86 @@ export function missLabTask(labId: string, taskIndex: number): { lab: Lab; cards
   const ids = [...new Set(task.steps.map((s) => s.sourceId).filter((x): x is string => !!x))]
   const res = teachMissed(ids)
   return { lab, cards: res.cards }
+}
+
+/* ---- Exam objectives and versions ---- */
+
+const STOP = new Set(
+  'the and for with from into onto that this these those your you are was were how what when use using used about over under within between their them its can will per via'.split(' ')
+)
+
+/** Content words for matching: lower case, 3+ letters, no stop words, plural "s" dropped. Pure. */
+export function matchWords(text: string): string[] {
+  const words = (text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return [...new Set(words.filter((w) => w.length >= 3 && !STOP.has(w)).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)))]
+}
+
+/** Whether text covers an objective: at least half of the objective's words appear in it. Pure. */
+export function coversObjective(objective: string, text: string): boolean {
+  const want = matchWords(objective)
+  if (!want.length) return false
+  const have = new Set(matchWords(text))
+  return want.filter((w) => have.has(w)).length / want.length >= 0.5
+}
+
+const MAX_NOTES_PER_OBJECTIVE = 5
+
+function projectLabs(project: string): Lab[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT l.id, l.item_id, l.json, l.created_at FROM labs l JOIN items i ON i.id = l.item_id
+       WHERE i.status != 'trashed' AND i.project = ? ORDER BY l.created_at DESC`
+    )
+    .all(project) as LabRow[]
+  return rows.map(rowToLab).filter((l): l is Lab => !!l)
+}
+
+const labTitle = (lab: Lab) => (getItem(lab.itemId)?.title ?? `Lab: ${lab.topic || lab.project || ''}`).trim()
+
+/**
+ * For each of the project's exam objectives: the labs and notes that cover it.
+ * A lab made for that objective (its topic) always counts; otherwise words are
+ * matched against the lab's topic, scenario and task titles, or a note's title
+ * and text. No model is involved, so this is quick and repeatable.
+ */
+export function examCoverage(project: string): ObjectiveCoverage[] {
+  const p = (project ?? '').trim()
+  if (!p) return []
+  const objectives = getProjectSettings(p).examObjectives ?? []
+  if (!objectives.length) return []
+  const labs = projectLabs(p).map((lab) => ({ lab, title: labTitle(lab), text: [lab.topic, lab.scenario, ...lab.tasks.map((t) => t.title)].join(' ') }))
+  const notes = listItems({ project: p })
+    .filter((n) => n.status !== 'trashed' && !NOT_SOURCES.has(n.kind))
+    .map((n) => ({ id: n.id, title: n.title, text: `${n.title} ${(n.body ?? '').slice(0, 4000)}` }))
+  return objectives.map((objective) => ({
+    objective,
+    labs: labs
+      .filter((l) => l.lab.topic.trim().toLowerCase() === objective.toLowerCase() || coversObjective(objective, l.text))
+      .map((l) => ({ id: l.lab.id, title: l.title })),
+    notes: notes
+      .filter((n) => coversObjective(objective, n.text))
+      .slice(0, MAX_NOTES_PER_OBJECTIVE)
+      .map((n) => ({ id: n.id, title: n.title })),
+  }))
+}
+
+/**
+ * Labs made for another exam version, and doc pages saved for another version,
+ * so the learner can redo or replace them after changing the exam version.
+ * Labs made before any version was set, and pages marked "version unknown", are
+ * left out: there's no version to compare.
+ */
+export function versionLeftovers(project: string): VersionLeftovers {
+  const p = (project ?? '').trim()
+  const examVersion = p ? getProjectSettings(p).examVersion ?? null : null
+  if (!p || !examVersion) return { examVersion, labs: [], notes: [] }
+  const labs = projectLabs(p)
+    .filter((l) => l.examVersion && !sameVersion(l.examVersion, examVersion))
+    .map((l) => ({ id: l.id, title: labTitle(l), version: l.examVersion ?? null }))
+  const notes = listItems({ project: p }).flatMap((n) => {
+    if (n.status === 'trashed') return []
+    const v = noteDocVersion(n.body)
+    return v && !sameVersion(v, examVersion) ? [{ id: n.id, title: n.title, version: v }] : []
+  })
+  return { examVersion, labs, notes }
 }

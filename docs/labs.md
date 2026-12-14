@@ -25,6 +25,24 @@ The version is used in three places:
   in the search to look at a newer one; results are labeled with the version they show.
 - A solution step that cites a saved documentation page for another version is marked, for
   example "From v1.35 docs; your exam is v1.33".
+- When you change the version, Labs lists the labs made for the old one and the saved
+  documentation pages for another version, so you can redo or replace them. Labs made before you
+  set a version, and pages marked "version unknown", aren't listed: there's nothing to compare.
+
+## Exam objectives
+
+Most exams publish a list of objectives (the "domains and competencies" or "exam objectives"
+page). Paste it into **Exam objectives** in Labs, one objective per line, and press **Save
+objectives**. Bullets and numbering are removed. Vault doesn't look up or guess the list.
+
+Each objective then shows:
+- the labs that cover it, matched on their words, or **No lab yet** with a **Make a lab** button
+  that uses the objective as the topic;
+- the notes in the project that match it, or "No notes match", which is a sign to save some
+  documentation first.
+
+Matching compares words, so it's a guide, not a grade: an objective worded very differently from
+your notes may show as a gap.
 
 ## Make and do a lab
 
@@ -51,8 +69,6 @@ section that has commands, with no checks.
 - Labs only use your notes. Save the documentation you need first; see [Search the docs](docs-search.md).
 - A check compares text. It can't tell if a resource works, only that the output contains what
   the task expects.
-- Not yet: coverage against the exam's public objectives, and a list of labs tied to an old exam
-  version when you change it.
 
 Exam rules: labs are written from your notes and public documentation, never from real exam
 questions. Don't save, share or recreate exam content.

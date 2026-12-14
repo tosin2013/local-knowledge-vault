@@ -79,7 +79,7 @@ export function closeDb(): void {
  * Future schema changes append `migrateV2`, `migrateV3`, … and bump
  * `SCHEMA_VERSION` rather than editing v1 in place.
  */
-export const SCHEMA_VERSION = 17
+export const SCHEMA_VERSION = 18
 
 function migrate(database: Database.Database): void {
   const version = Number(database.pragma('user_version', { simple: true }))
@@ -135,6 +135,10 @@ function migrate(database: Database.Database): void {
   }
   if (version < 17) {
     migrateV17(database)
+  }
+  if (version < 18) {
+    // v18 (#464): the exam's public objectives, pasted by the user, one per line.
+    addColumnIfMissing(database, 'project_settings', 'exam_objectives', 'TEXT')
   }
   database.pragma(`user_version = ${SCHEMA_VERSION}`)
 }
@@ -1070,17 +1074,56 @@ export function normalizeExamDate(value: string | null | undefined): string | nu
 /** Settings for one project (an absent row means no settings yet). */
 export function getProjectSettings(name: string): ProjectSettings {
   const n = (name ?? '').trim()
-  if (!n) return { name: '', examDate: null, multipleChoice: true, examProduct: null, examVersion: null }
+  if (!n) return { name: '', examDate: null, multipleChoice: true, examProduct: null, examVersion: null, examObjectives: [] }
   const row = getDb()
-    .prepare('SELECT exam_date, mc_mode, exam_product, exam_version FROM project_settings WHERE name = ?')
-    .get(n) as { exam_date: string | null; mc_mode: number; exam_product: string | null; exam_version: string | null } | undefined
+    .prepare('SELECT exam_date, mc_mode, exam_product, exam_version, exam_objectives FROM project_settings WHERE name = ?')
+    .get(n) as
+    | { exam_date: string | null; mc_mode: number; exam_product: string | null; exam_version: string | null; exam_objectives: string | null }
+    | undefined
   return {
     name: n,
     examDate: row?.exam_date ? String(row.exam_date) : null,
     multipleChoice: row ? Number(row.mc_mode) !== 0 : true,
     examProduct: row?.exam_product ? String(row.exam_product) : null,
     examVersion: row?.exam_version ? String(row.exam_version) : null,
+    examObjectives: splitObjectives(row?.exam_objectives ?? ''),
   }
+}
+
+export const MAX_OBJECTIVES = 100
+
+/**
+ * Objectives from pasted text: one per line, bullets and numbering removed,
+ * blank lines and repeats dropped, each capped at 300 characters. Pure.
+ */
+export function splitObjectives(text: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of (text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:[-*•‣◦]|\d+(?:\.\d+)*[.)]?)\s+/, '').replace(/\s+/g, ' ').trim().slice(0, 300)
+    const key = line.toLowerCase()
+    if (!line || seen.has(key)) continue
+    seen.add(key)
+    out.push(line)
+    if (out.length >= MAX_OBJECTIVES) break
+  }
+  return out
+}
+
+/** Save (or clear, with empty text) the exam's public objectives for a project (#464). */
+export function setProjectExamObjectives(name: string, text: string | null | undefined): ProjectSettings {
+  const n = (name ?? '').trim()
+  if (!n) throw new Error('Pick a project to set its exam objectives')
+  const list = splitObjectives(text ?? '')
+  const ts = nowIso()
+  getDb()
+    .prepare(
+      `INSERT INTO project_settings (name, exam_objectives, created_at, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET exam_objectives = excluded.exam_objectives, updated_at = excluded.updated_at`
+    )
+    .run(n, list.length ? list.join('\n') : null, ts, ts)
+  return getProjectSettings(n)
 }
 
 /**

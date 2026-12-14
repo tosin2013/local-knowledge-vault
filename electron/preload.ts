@@ -4,6 +4,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AskGroundedInput,
+  ObjectiveCoverage,
+  VersionLeftovers,
   Lab,
   LabCheckInput,
   LabCheckResult,
@@ -361,6 +363,9 @@ const api = {
     /** What the project's exam runs on, e.g. "OpenShift" "4.21" (#464); empty clears. */
     setExamVersion: (name: string, product: string | null, version: string | null): Promise<ProjectSettings> =>
       ipcRenderer.invoke('projects:setExamVersion', name, product, version),
+    /** The exam's public objectives, pasted one per line (#464); empty clears. */
+    setExamObjectives: (name: string, text: string | null): Promise<ProjectSettings> =>
+      ipcRenderer.invoke('projects:setExamObjectives', name, text),
   },
   citationPack: {
     export: (input: CitationPackExportInput): Promise<CitationPackExportResult> =>
@@ -529,6 +534,10 @@ const api = {
     list: (project?: string | null): Promise<LabSummary[]> => ipcRenderer.invoke('labs:list', project ?? null),
     get: (id: string): Promise<Lab | null> => ipcRenderer.invoke('labs:get', id),
     check: (input: LabCheckInput): Promise<LabCheckResult> => ipcRenderer.invoke('labs:check', input),
+    /** Each exam objective with the labs and notes that cover it. */
+    coverage: (project: string): Promise<ObjectiveCoverage[]> => ipcRenderer.invoke('labs:coverage', project),
+    /** Labs and saved doc pages made for a version other than the exam's. */
+    versionLeftovers: (project: string): Promise<VersionLeftovers> => ipcRenderer.invoke('labs:versionLeftovers', project),
     miss: (id: string, taskIndex: number): Promise<{ lab: Lab; cards: number }> => ipcRenderer.invoke('labs:miss', id, taskIndex),
   },
 }

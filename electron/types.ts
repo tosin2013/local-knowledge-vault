@@ -45,6 +45,8 @@ export interface ProjectSettings {
   examProduct?: string | null
   /** The product version the exam runs on, e.g. "4.21", entered from the exam page (#464). */
   examVersion?: string | null
+  /** The exam's public objectives, one per entry, pasted by the user from the official exam page (#464). */
+  examObjectives?: string[]
 }
 
 /** Result of a project rename/merge/delete (count of notes affected). */
@@ -1310,6 +1312,21 @@ export interface LabCheckResult {
   /** Expected pieces the output didn't contain. */
   missing: string[]
   lab: Lab
+}
+
+/** One exam objective and what covers it (#464). */
+export interface ObjectiveCoverage {
+  objective: string
+  labs: Array<{ id: string; title: string }>
+  /** Notes in the project that match the objective (labs and practice tests left out). */
+  notes: Array<{ id: string; title: string }>
+}
+
+/** Labs and saved doc pages made for a version other than the exam's current one (#464). */
+export interface VersionLeftovers {
+  examVersion: string | null
+  labs: Array<{ id: string; title: string; version: string | null }>
+  notes: Array<{ id: string; title: string; version: string }>
 }
 
 /* ---- Documentation search over MCP (#463) ---- */
