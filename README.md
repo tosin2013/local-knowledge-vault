@@ -17,20 +17,26 @@ automatically), and you can add a cloud provider or a shareable plugin in a few 
   <sub>Each point cites the note it came from, and the numbered chips open those notes. (Demo biology notes; shot with a cloud provider, Groq <code>openai/gpt-oss-20b</code>. New installs use a local model first.)</sub>
 </p>
 
-## What's new in v0.6.0
+## What's new in v0.8.0
 
-**Study a video.** Media chat becomes a place to study a lecture, not just ask about it:
+**Prepare for hands-on certification exams** such as CKA, RHCSA or OpenShift EX280:
 
-- **Video bookmarks:** press **B** to save a moment, tag it, and turn bookmarks into Study cards.
-- **Exam tutor voice:** asks first, gives hints in steps, and shows the cited answer only after you've tried.
-- **Notes while watching:** write a study guide or research notes beside the player; Vault checks each entry against the transcript and cites it.
-- **Snap Store:** `sudo snap install local-knowledge-vault`, updated through the store.
+- **Search the docs:** when your notes don't have the answer, search Context7, Red Hat
+  Documentation or another documentation server for your exam's product version, and save what you
+  need as a note that later answers cite. See [Search the docs](docs/docs-search.md).
+- **Hands-on labs:** Study → Labs makes a timed lab from your notes. Every solution step cites a
+  note or says "Not in your notes". You do the tasks on your own system and paste what the check
+  prints; Vault never runs commands. Missed tasks come back in Study.
+- **Exam objectives and Suggest a lab:** paste the exam's public objectives to see which have a lab,
+  and let Vault suggest what to practise next, with the reason. See [Hands-on labs](docs/labs.md).
 
-Plus Study, PDF import and search fixes, MUI 9 and Electron 45. Full list: [CHANGELOG.md](CHANGELOG.md).
+**v0.7.0 added voice study:** talk through your notes in Study and Ask, with Teach mode, Explain it
+back and exam readiness. Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Who it's for
 
 - **Students** studying for an exam from their own notes: [students guide](docs/getting-started/students.md)
+- **Certification candidates** preparing for hands-on exams: [hands-on labs](docs/labs.md)
 - **Readers** who import books and want cited answers: [readers guide](docs/getting-started/readers.md)
 - **Obsidian users** who want to ask across a vault: [Obsidian guide](docs/getting-started/obsidian.md)
 - **Local-AI and privacy folks** who want everything on their machine: [local and private guide](docs/getting-started/local-and-private.md)
@@ -151,6 +157,12 @@ exam-aware practice.
 - **Two-way list cards** for acronym lists, port tables and definitions, made with no model.
 - **Import practice test.** Each missed question becomes a Study card, linked to the note that
   covers it or to an AI draft you confirm in your own words.
+- **Talk it through** (voice, off by default): a spoken conversation about your notes, with Teach
+  mode, Explain it back and a quiz by voice. Replies cite your notes like Ask.
+- **Exam readiness** groups a project's notes into Strong, Shaky and Not studied, from your reviews.
+- **Hands-on labs** for live-system exams (CKA, RHCSA, EX280): timed tasks from your notes, cited
+  solution steps, checks you run yourself, exam objectives coverage and **Suggest a lab**. See
+  [Hands-on labs](docs/labs.md).
 
 The [students guide](docs/getting-started/students.md) walks through each screen.
 
@@ -232,8 +244,6 @@ accept it. See [Plugins](#plugins).
   server (`https://mcp.notion.com/mcp`) with OAuth and lists its tools. You can also add other
   Streamable HTTP MCP servers. Documentation servers (Context7, Red Hat Documentation) can be
   searched from chat, and results saved as notes: see [Search the docs](docs/docs-search.md).
-- **Hands-on labs.** Study → Labs makes practice labs for live-system exams (CKA, RHCSA, EX280) from
-  your notes, with cited solution steps and checks you run yourself: see [Hands-on labs](docs/labs.md).
 - **Obsidian bridge.** A local HTTP API on `127.0.0.1:8765`, protected by a bearer token, plus a
   scaffold Obsidian plugin ([`bridges/obsidian-vault/`](bridges/obsidian-vault/)) that inserts a cited
   answer into your note. See [docs/bridges.md](docs/bridges.md).
