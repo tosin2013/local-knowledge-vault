@@ -11,6 +11,9 @@ uses the matching section below as the release notes.
 - **Hands-on labs** (Study → Labs), for exams taken on a live system such as CKA, RHCSA or EX280. Vault makes a short scenario from a project's notes: tasks with hints, a check command for each, hidden solution steps and a time budget. Every solution step cites the note it came from or says **Not in your notes**, with a doc search one click away. Enter your exam's product and version from the official exam page; doc searches from a lab start with that version, and steps from docs for another version are marked. You do the tasks on your own practice system and paste what the check prints: Vault never runs commands. Missed tasks come back in Study as due cards. Paste the exam's public objectives to see which have a lab and which have notes, and make a lab for a gap in one click. After you change the exam version, Labs lists the labs and saved doc pages made for another version. See [Hands-on labs](docs/labs.md). (#464)
 - **Suggest a lab**: not sure what to practise? Labs suggests up to three things with the reason for each, such as an exam objective with no lab whose notes are Shaky, a lab with tasks you couldn't do (first in the week before the exam), or "save documentation first" for an objective your notes don't cover. Suggestions come from fixed rules over your own data, not a model. (#469)
 
+### Changed
+- The old per-note review schedule, kept as a backup since card scheduling arrived in 0.4.0, is removed from your vault on launch once every row in it has a card. If any row doesn't, the backup is kept and the count is logged. (#289)
+
 ## [0.7.0] — Talk it through
 
 Talk with Vault about your notes, by voice or typing, in Study and in Ask. Replies are spoken as they

@@ -141,6 +141,34 @@ function migrate(database: Database.Database): void {
     addColumnIfMissing(database, 'project_settings', 'exam_objectives', 'TEXT')
   }
   database.pragma(`user_version = ${SCHEMA_VERSION}`)
+  // Only a vault that already had card scheduling when it was opened (v8+):
+  // one migrated in this launch keeps its backup for at least one more (#289).
+  if (version >= 8) dropMigratedLegacySchedule(database)
+}
+
+/**
+ * Drop `review_schedule_legacy`, the per-note schedule kept as a backup when
+ * card scheduling arrived (v8, #264), once every row in it has a card (#289).
+ * A row whose note has no card means the migration didn't finish for it, so the
+ * table is kept and the count logged; the check runs again on the next launch.
+ * Returns what happened, for tests.
+ */
+export function dropMigratedLegacySchedule(database: Database.Database): 'absent' | 'dropped' | 'kept' {
+  const exists = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_schedule_legacy'`).get()
+  if (!exists) return 'absent'
+  const row = database
+    .prepare(
+      `SELECT COUNT(*) AS c FROM review_schedule_legacy l
+       WHERE NOT EXISTS (SELECT 1 FROM study_cards c WHERE c.item_id = l.item_id)`
+    )
+    .get() as { c: number }
+  const unmigrated = Number(row.c)
+  if (unmigrated > 0) {
+    console.warn(`[db] keeping review_schedule_legacy: ${unmigrated} row(s) have no card schedule (#289)`)
+    return 'kept'
+  }
+  database.exec('DROP TABLE IF EXISTS review_schedule_legacy')
+  return 'dropped'
 }
 
 /**

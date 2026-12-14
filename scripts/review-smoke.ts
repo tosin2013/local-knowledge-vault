@@ -26,6 +26,7 @@ import {
   renameProject,
   mergeProject,
   deleteProject,
+  dropMigratedLegacySchedule,
 } from '../electron/db'
 import {
   boilerplateReason,
@@ -714,9 +715,36 @@ violate the CompTIA Candidate Agreement. ${words(200)}`
   assert(legacyCount.c === 2, 'the backup keeps every original row')
   assert(Number(getDb().pragma('user_version', { simple: true })) >= 7, 'user_version is bumped')
   closeDb()
-  // Re-opening is a no-op (idempotent).
+  // Re-opening adds nothing, and now drops the backup: it was migrated in an earlier launch (#289).
   initDb(migPath)
   assert(listCardsForItem(n1.id).length === 1, 're-opening the migrated vault adds nothing')
+  const reopened = (getDb().prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map((t) => t.name)
+  assert(!reopened.includes('review_schedule_legacy'), 'the next launch drops the backup once every row has a card (#289)')
+  assert(getCardState(mc1[0].id)?.intervalDays === 6, 'card schedules are untouched by the drop')
+  closeDb()
+
+  // A backup with a row that has no card is kept, and the count is logged (#289).
+  console.log('\ndropping review_schedule_legacy (#289)')
+  const halfPath = path.join(tmp, 'half.sqlite')
+  initDb(halfPath)
+  const orphan = createItem({ title: 'Never migrated', body: 'A note the migration missed.', kind: 'note', para: 'resources', project: 'Half' })
+  closeDb()
+  const rawHalf = new Database(halfPath)
+  rawHalf.exec(`CREATE TABLE review_schedule_legacy (item_id TEXT PRIMARY KEY, due_at TEXT NOT NULL)`)
+  rawHalf.prepare(`INSERT INTO review_schedule_legacy VALUES (?, '2026-01-01T00:00:00.000Z')`).run(orphan.id)
+  rawHalf.close()
+  const warned: string[] = []
+  const origWarn = console.warn
+  console.warn = (...a: unknown[]) => void warned.push(a.join(' '))
+  initDb(halfPath)
+  console.warn = origWarn
+  const halfTables = (getDb().prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map((t) => t.name)
+  assert(halfTables.includes('review_schedule_legacy'), 'a half-migrated backup is kept')
+  assert(warned.some((w) => /keeping review_schedule_legacy: 1 row/.test(w)), 'and the number of rows without a card is logged')
+  assert(dropMigratedLegacySchedule(getDb()) === 'kept', 'the check says kept')
+  enqueueReview(orphan.id)
+  assert(dropMigratedLegacySchedule(getDb()) === 'dropped', 'once that note has a card, the backup is dropped')
+  assert(dropMigratedLegacySchedule(getDb()) === 'absent', 'and checking again is a no-op')
   closeDb()
 
   // --- Migration v7 → v8: an existing v7 vault gains project_settings ---
