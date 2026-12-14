@@ -6,6 +6,16 @@ uses the matching section below as the release notes.
 
 ## [Unreleased]
 
+## [0.8.0] — Search the docs and hands-on labs
+
+Prepare for hands-on certification exams such as CKA, RHCSA or EX280. Search official documentation
+when your notes don't have the answer and save what you need as a note, then practise on your own
+system with labs made from your notes. Every answer and every lab step still cites a note or says
+it isn't in your notes.
+
+Known limits: this version was tested by hand on macOS (Apple Silicon). The Linux packages and
+the Windows installer are built and packaged by CI.
+
 ### Added
 - **Search the docs.** When your notes don't have the answer, search an official documentation server and save what you need as a note. The next answer cites it like any other note. Context7 and Red Hat Documentation are one click away in **Plugins → MCP connections**, and other servers can be added by URL. Doc search is off until you turn it on for a server, only read-only tools are used, and you can ask for a specific product version, for example the one your exam uses. See [Search the docs](docs/docs-search.md). (#463)
 - **Hands-on labs** (Study → Labs), for exams taken on a live system such as CKA, RHCSA or EX280. Vault makes a short scenario from a project's notes: tasks with hints, a check command for each, hidden solution steps and a time budget. Every solution step cites the note it came from or says **Not in your notes**, with a doc search one click away. Enter your exam's product and version from the official exam page; doc searches from a lab start with that version, and steps from docs for another version are marked. You do the tasks on your own practice system and paste what the check prints: Vault never runs commands. Missed tasks come back in Study as due cards. Paste the exam's public objectives to see which have a lab and which have notes, and make a lab for a gap in one click. After you change the exam version, Labs lists the labs and saved doc pages made for another version. See [Hands-on labs](docs/labs.md). (#464)
