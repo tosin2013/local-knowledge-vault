@@ -217,8 +217,12 @@ export async function searchDocs(input: DocsSearchInput): Promise<DocsSearchResp
 
   const tool = pickSearchTool(tools)
   if (!tool) throw new Error(`${info.name} has no read-only search tool`)
-  const args: Record<string, unknown> = { [queryArg(tool)]: product ? `${product} ${query}` : query }
   const takesVersion = (tool.inputs ?? []).includes('version')
+  // A search without a version argument still ranks by words, so the version goes
+  // into the query: "OpenShift 4.21 back up etcd" returned only 4.21 pages from
+  // Red Hat Documentation, where "OpenShift back up etcd" returned none (2026-12-14).
+  const words = [product, version && !takesVersion ? version : '', query].filter(Boolean).join(' ')
+  const args: Record<string, unknown> = { [queryArg(tool)]: words }
   if (version && takesVersion) args.version = version
   const text = await callText(info.id, tool.name, args)
   let results = parseDocResults(text, { fallbackTitle: query })
