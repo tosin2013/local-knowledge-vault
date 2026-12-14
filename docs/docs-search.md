@@ -43,7 +43,7 @@ A saved note starts with its source URL, the server, what was searched and the v
 | Server | Sign-in | Search by version | Good for |
 |---|---|---|---|
 | **Context7** (`https://mcp.context7.com/mcp`) | none | **yes** | Open-source projects: Kubernetes, RHEL, Podman, Istio, Cilium, Ansible, Elasticsearch, HashiCorp Vault, Linux man pages, and many more |
-| **Red Hat Documentation** (`https://docs-mcp.api.redhat.com/mcp`) | Red Hat account, in your browser | not yet known | Red Hat product docs: RHEL, OpenShift, Ansible Automation Platform |
+| **Red Hat Documentation** (`https://docs-mcp.api.redhat.com/mcp`) | Red Hat account, in your browser | no, but results for your version (from their link, e.g. `…/red_hat_enterprise_linux/9/…`) are labeled and listed first | Red Hat product docs: RHEL, OpenShift, Ansible Automation Platform |
 
 Other documentation servers that work without sign-in, if you want to add one by URL:
 

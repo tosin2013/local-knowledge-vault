@@ -83,8 +83,10 @@ function fromJson(text: string, version?: string, source?: string): DocsSearchRe
       for (const k of keys) if (typeof r[k] === 'string' && (r[k] as string).trim()) return (r[k] as string).trim()
       return ''
     }
-    const body = str('content', 'text', 'snippet', 'context', 'description', 'summary', 'excerpt')
-    const title = str('title', 'name', 'heading') || body.split('\n')[0].slice(0, 120)
+    // Red Hat Documentation puts the text in `abstract` and sometimes leaves `title`
+    // empty with the full title in `allTitle` (seen 2026-12-14).
+    const body = str('content', 'text', 'abstract', 'snippet', 'context', 'description', 'summary', 'excerpt')
+    const title = str('title', 'allTitle', 'name', 'heading') || body.split('\n')[0].slice(0, 120)
     const url = str('url', 'link', 'source', 'href')
     if (!body && !title) continue
     out.push({ title: title || 'Untitled', ...(url ? { url } : {}), text: clip(body || title, MAX_RESULT_CHARS), ...(version ? { version } : {}), ...(source ? { source } : {}) })
@@ -215,19 +217,31 @@ export async function searchDocs(input: DocsSearchInput): Promise<DocsSearchResp
 
   const tool = pickSearchTool(tools)
   if (!tool) throw new Error(`${info.name} has no read-only search tool`)
-  const args: Record<string, unknown> = { [queryArg(tool)]: product ? `${product} ${query}` : query }
   const takesVersion = (tool.inputs ?? []).includes('version')
+  // A search without a version argument still ranks by words, so the version goes
+  // into the query: "OpenShift 4.21 back up etcd" returned only 4.21 pages from
+  // Red Hat Documentation, where "OpenShift back up etcd" returned none (2026-12-14).
+  const words = [product, version && !takesVersion ? version : '', query].filter(Boolean).join(' ')
+  const args: Record<string, unknown> = { [queryArg(tool)]: words }
   if (version && takesVersion) args.version = version
-  else if (version) notes.push(`${info.name} can't search by version, so these results are marked "version unknown"`)
   const text = await callText(info.id, tool.name, args)
-  const versioned = Boolean(version && takesVersion)
-  return {
-    serverId: info.id,
-    serverName: info.name,
-    results: parseDocResults(text, { version: versioned ? version : undefined, fallbackTitle: query }),
-    versioned,
-    notes,
+  let results = parseDocResults(text, { fallbackTitle: query })
+  if (version) {
+    // Label only results that show the version (a server may ignore it, or have
+    // none to pass), and list those first: e.g. Red Hat links carry ".../9/...".
+    results = labelVersions(results, version)
+    results = [...results.filter((r) => r.version), ...results.filter((r) => !r.version)]
   }
+  const shown = results.filter((r) => r.version).length
+  if (version && shown < results.length) {
+    const how = takesVersion ? `didn't mark every result as version ${version}` : `can't search by version`
+    notes.push(
+      shown
+        ? `${info.name} ${how}. Results for version ${version} are listed first; the rest are marked "version unknown".`
+        : `${info.name} ${how}, and none of these results show version ${version}, so they are marked "version unknown".`,
+    )
+  }
+  return { serverId: info.id, serverName: info.name, results, versioned: shown > 0, notes }
 }
 
 /** The note body for a saved result: where it came from, then the text. */
