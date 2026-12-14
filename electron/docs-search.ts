@@ -166,10 +166,13 @@ function isContext7(tools: McpToolSummary[]): boolean {
   return names.has('resolve-library-id') && names.has('query-docs')
 }
 
+/** The server answered the call with an error result (e.g. "nothing matched"), as opposed to a connection failure. */
+class ToolResultError extends Error {}
+
 async function callText(serverId: string, name: string, args: Record<string, unknown>): Promise<string> {
   const res = await callMcpTool(serverId, name, args)
   const text = contentText(res.content)
-  if (res.isError) throw new Error(text.trim().slice(0, 300) || `${name} failed`)
+  if (res.isError) throw new ToolResultError(text.trim().slice(0, 300) || `${name} failed`)
   return text
 }
 
@@ -193,26 +196,44 @@ export async function searchDocs(input: DocsSearchInput): Promise<DocsSearchResp
     if (!ids.length) {
       return { serverId: info.id, serverName: info.name, results: [], versioned: false, notes: [`${info.name} has no documentation for "${product}"`] }
     }
-    const query1 = async (libraryId: string) =>
-      parseDocResults(await callText(info.id, 'query-docs', version ? { libraryId, query, version } : { libraryId, query }), {
-        source: libraryId,
-        fallbackTitle: product,
-      })
+    // A library can answer "No documentation … matched" (an MCP error) while the
+    // next one has the page (seen for Istio, 2026-12-14), so a miss moves on.
+    const misses: string[] = []
+    const query1 = async (libraryId: string): Promise<DocsSearchResult[]> => {
+      try {
+        return parseDocResults(await callText(info.id, 'query-docs', version ? { libraryId, query, version } : { libraryId, query }), {
+          source: libraryId,
+          fallbackTitle: product,
+        })
+      } catch (e) {
+        if (!(e instanceof ToolResultError)) throw e
+        misses.push(e.message)
+        return []
+      }
+    }
+    const tried = ids.slice(0, MAX_VERSION_LIBRARIES)
     if (!version) {
-      return { serverId: info.id, serverName: info.name, results: await query1(ids[0]), versioned: false, notes }
+      for (const libraryId of tried) {
+        const results = await query1(libraryId)
+        if (results.length) return { serverId: info.id, serverName: info.name, results, versioned: false, notes }
+      }
+      return { serverId: info.id, serverName: info.name, results: [], versioned: false, notes: [misses[0] ?? `${info.name} found nothing for that`] }
     }
     // A library without that version may answer with its latest docs, so try the
     // next libraries and keep the first whose results show the version.
     let first: DocsSearchResult[] | null = null
-    for (const libraryId of ids.slice(0, MAX_VERSION_LIBRARIES)) {
+    for (const libraryId of tried) {
       const results = labelVersions(await query1(libraryId), version)
-      first ??= results
+      if (!first && results.length) first = results
       if (results.some((r) => r.version)) {
         return { serverId: info.id, serverName: info.name, results, versioned: true, notes }
       }
     }
+    if (!first) {
+      return { serverId: info.id, serverName: info.name, results: [], versioned: false, notes: [misses[0] ?? `${info.name} found nothing for that`] }
+    }
     notes.push(`${info.name} didn't return docs marked as version ${version}, so these results are marked "version unknown"`)
-    return { serverId: info.id, serverName: info.name, results: first ?? [], versioned: false, notes }
+    return { serverId: info.id, serverName: info.name, results: first, versioned: false, notes }
   }
 
   const tool = pickSearchTool(tools)

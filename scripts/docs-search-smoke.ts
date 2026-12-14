@@ -74,6 +74,13 @@ function context7Server(): McpServer {
     { description: 'Query docs', inputSchema: { libraryId: z.string(), query: z.string(), version: z.string().optional() }, annotations: { readOnlyHint: true } },
     async (args) => {
       calls.push({ server: 'c7', tool: 'query-docs', args })
+      // Like Context7 for Istio: one library has nothing for a question, the next one does.
+      if (args.libraryId === '/websites/site' && String(args.query).includes('mtls')) {
+        return { isError: true, content: [{ type: 'text' as const, text: 'No documentation in "/websites/site" matched this query.' }] }
+      }
+      if (String(args.query).includes('nowhere')) {
+        return { isError: true, content: [{ type: 'text' as const, text: `No documentation in "${args.libraryId}" matched this query.` }] }
+      }
       // The website library ignores versions and answers with its latest docs.
       const text = args.libraryId === '/websites/site' ? C7_DOCS.replace(/\/v1\.33\//g, '/latest/') : C7_DOCS
       return { content: [{ type: 'text' as const, text }] }
@@ -256,6 +263,13 @@ async function main(): Promise<void> {
     assert(none.results.length === 0 && /no documentation/.test(none.notes[0] ?? ''), 'an unknown product returns no results with a note')
     const unversioned = await docs.searchDocs({ serverId: c7s.id, query: 'scale', product: 'kubernetes' })
     assert(unversioned.versioned === false && unversioned.results[0].version === undefined, 'no version asked → version unknown')
+
+    const mtls = await docs.searchDocs({ serverId: c7s.id, query: 'strict mtls', product: 'kubernetes' })
+    assert(mtls.results.length === 2 && mtls.results[0].source === '/kubernetes/website', 'a library with nothing for the question is skipped for the next one')
+    const mtlsV = await docs.searchDocs({ serverId: c7s.id, query: 'strict mtls', product: 'kubernetes', version: 'v1.33' })
+    assert(mtlsV.versioned === true && mtlsV.results[0].source === '/kubernetes/website', 'the same holds for a versioned search')
+    const nowhere = await docs.searchDocs({ serverId: c7s.id, query: 'nowhere', product: 'kubernetes', version: 'v1.33' })
+    assert(nowhere.results.length === 0 && /No documentation in/.test(nowhere.notes[0] ?? ''), 'when no library has it, the server\'s message is shown as a note, not an error')
 
     console.log('\nGeneric search')
     mcp.setDocsSearch(gens.id, true)
