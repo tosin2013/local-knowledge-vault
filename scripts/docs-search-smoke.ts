@@ -105,6 +105,17 @@ function genericServer(): McpServer {
     { description: 'Search docs', inputSchema: { search_phrase: z.string(), limit: z.number().optional() } },
     async (args) => {
       calls.push({ server: 'gen', tool: 'docs_search', args })
+      if (String(args.search_phrase).includes('logical volume')) {
+        // Shaped like Red Hat Documentation's redhat_docs_search (2026-12-14): text in
+        // `abstract`, `title` sometimes empty with the title in `allTitle`, versions in the URL.
+        const rh = (v: number, title: string) => ({
+          title,
+          allTitle: `Basic logical volume management - Red Hat Enterprise Linux ${v}`,
+          abstract: `Run lvcreate -L 1G -n lv1 vg1 on RHEL ${v}.`,
+          url: `https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/${v}/html/lvm/basic`,
+        })
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ intent: null, results: [rh(8, 'LVM on 8'), rh(9, ''), rh(6, 'LVM on 6')] }) }] }
+      }
       const results = [
         { title: 'Configure firewalld zones', url: 'https://docs.example.test/firewalld', content: 'firewall-cmd --permanent --add-service=http' },
       ]
@@ -254,6 +265,14 @@ async function main(): Promise<void> {
     assert(typeof gcall?.args.search_phrase === 'string' && gcall?.args.version === undefined, 'the query goes in search_phrase; no version is sent')
     assert(g.versioned === false && /version unknown/.test(g.notes[0] ?? ''), 'a server without versions says so')
     assert(g.results.length === 1 && g.results[0].title === 'Configure firewalld zones' && g.results[0].version === undefined, 'JSON results are read, version unknown')
+    const lvm = await docs.searchDocs({ serverId: gens.id, query: 'create a logical volume', version: '9' })
+    assert(lvm.results.length === 3, 'a result with an empty title is kept')
+    assert(lvm.results[0].title === 'Basic logical volume management - Red Hat Enterprise Linux 9', 'an empty title falls back to allTitle')
+    assert(lvm.results[0].text === 'Run lvcreate -L 1G -n lv1 vg1 on RHEL 9.', 'the text comes from abstract')
+    assert(lvm.results[0].version === '9' && lvm.results.slice(1).every((r) => r.version === undefined), 'results for the version are labeled and listed first')
+    assert(lvm.versioned === true && /listed first/.test(lvm.notes[0] ?? ''), 'the user is told the rest are version unknown')
+    const lvmNone = await docs.searchDocs({ serverId: gens.id, query: 'create a logical volume', version: '10' })
+    assert(lvmNone.versioned === false && lvmNone.results.every((r) => r.version === undefined) && /none of these results show version 10/.test(lvmNone.notes[0] ?? ''), 'no result for the version: all unknown, with a note')
     assert(!calls.some((c) => c.tool === 'delete_library' || c.tool === 'create_page'), 'write tools were never called')
 
     console.log('\nSave as note')
