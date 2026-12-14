@@ -155,6 +155,80 @@ describe('Labs (#464)', () => {
   })
 })
 
+describe('Exam objectives and versions (#464)', () => {
+  it('asks for the objectives, saves them and shows coverage', async () => {
+    const lkv = setup()
+    lkv.labs.coverage.mockResolvedValueOnce([]).mockResolvedValue([
+      { objective: 'Create deployments', labs: [{ id: 'lab_1', title: 'Lab: Services' }], notes: [{ id: 'itm_dep', title: 'Deployments' }] },
+      { objective: 'Configure network policies', labs: [], notes: [] },
+    ])
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    const panel = await screen.findByTestId('exam-objectives')
+    expect(within(panel).getByText(/doesn’t look up or guess the objectives/)).toBeInTheDocument()
+    const save = within(panel).getByRole('button', { name: 'Save objectives' })
+    expect(save).toBeDisabled()
+    fireEvent.change(within(panel).getByLabelText('Objectives, one per line'), { target: { value: 'Create deployments\nConfigure network policies' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(lkv.projects.setExamObjectives).toHaveBeenCalledWith('CKA', 'Create deployments\nConfigure network policies'))
+    expect(await within(panel).findByText('1 of 2 without a lab')).toBeInTheDocument()
+    expect(within(panel).getByText('Lab: Services')).toBeInTheDocument()
+    expect(within(panel).getByText('No lab yet')).toBeInTheDocument()
+    expect(within(panel).getByText('No notes match')).toBeInTheDocument()
+  })
+
+  it('makes a lab for an objective with no lab', async () => {
+    const lkv = setup()
+    lkv.labs.coverage.mockResolvedValue([{ objective: 'Configure network policies', labs: [], notes: [] }])
+    lkv.labs.generate.mockResolvedValue({ lab: LAB })
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    const panel = await screen.findByTestId('exam-objectives')
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Make a lab' }))
+    await screen.findByTestId('lab-open')
+    expect(lkv.labs.generate).toHaveBeenCalledWith({ project: 'CKA', topic: 'Configure network policies' })
+    expect(screen.queryByTestId('exam-objectives')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '← All labs' }))
+    expect(await screen.findByTestId('exam-objectives')).toBeInTheDocument()
+  })
+
+  it('edits saved objectives and opens a covering lab', async () => {
+    const lkv = setup()
+    lkv.labs.coverage.mockResolvedValue([{ objective: 'Create deployments', labs: [{ id: 'lab_1', title: 'Lab: Services' }], notes: [] }])
+    lkv.labs.get.mockResolvedValue(LAB)
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    const panel = await screen.findByTestId('exam-objectives')
+    expect(await within(panel).findByText('All 1 have a lab')).toBeInTheDocument()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Edit' }))
+    expect((within(panel).getByLabelText('Objectives, one per line') as HTMLInputElement).value).toBe('Create deployments')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(panel).getByText('Lab: Services'))
+    expect(await screen.findByTestId('lab-open')).toBeInTheDocument()
+    expect(lkv.labs.get).toHaveBeenCalledWith('lab_1')
+  })
+
+  it('lists labs and doc pages made for another exam version', async () => {
+    const lkv = setup()
+    lkv.labs.versionLeftovers.mockResolvedValue({
+      examVersion: 'v1.34',
+      labs: [{ id: 'lab_1', title: 'Lab: Services', version: 'v1.33' }],
+      notes: [{ id: 'itm_doc', title: 'Scale docs', version: 'v1.35' }],
+    })
+    const onOpenNote = vi.fn()
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} onOpenNote={onOpenNote} />)
+    const notice = await screen.findByTestId('version-leftovers')
+    expect(within(notice).getByText(/Your exam is v1.34/)).toBeInTheDocument()
+    expect(within(notice).getByText('Lab: Services · v1.33')).toBeInTheDocument()
+    fireEvent.click(within(notice).getByText('Scale docs · v1.35 docs'))
+    expect(onOpenNote).toHaveBeenCalledWith('itm_doc')
+  })
+
+  it('shows nothing when no lab or page is for another version', async () => {
+    const lkv = setup()
+    render(<LabsView project="CKA" onProjectChange={vi.fn()} />)
+    await waitFor(() => expect(lkv.labs.versionLeftovers).toHaveBeenCalledWith('CKA'))
+    expect(screen.queryByTestId('version-leftovers')).toBeNull()
+  })
+})
+
 describe('DocsSearchDialog exam version (#464)', () => {
   it('tells the user when the version differs from the exam', async () => {
     lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { name: 'Context7', preset: 'context7', docsSearch: true, status: 'connected' })])
