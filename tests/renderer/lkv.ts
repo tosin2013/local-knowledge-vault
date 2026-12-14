@@ -722,15 +722,24 @@ export function createLkvMock(): LkvMock {
       delete: vi.fn().mockResolvedValue({ count: 0 }),
       getSettings: vi
         .fn()
-        .mockImplementation((name: string) => Promise.resolve({ name, examDate: null, multipleChoice: true })),
+        .mockImplementation((name: string) =>
+          Promise.resolve({ name, examDate: null, multipleChoice: true, examProduct: null, examVersion: null }),
+        ),
       setExamDate: vi
         .fn()
         .mockImplementation((name: string, examDate: string | null) =>
-          Promise.resolve({ name, examDate: examDate || null, multipleChoice: true }),
+          Promise.resolve({ name, examDate: examDate || null, multipleChoice: true, examProduct: null, examVersion: null }),
         ),
       setMultipleChoice: vi
         .fn()
-        .mockImplementation((name: string, on: boolean) => Promise.resolve({ name, examDate: null, multipleChoice: on })),
+        .mockImplementation((name: string, on: boolean) =>
+          Promise.resolve({ name, examDate: null, multipleChoice: on, examProduct: null, examVersion: null }),
+        ),
+      setExamVersion: vi
+        .fn()
+        .mockImplementation((name: string, product: string | null, version: string | null) =>
+          Promise.resolve({ name, examDate: null, multipleChoice: true, examProduct: product || null, examVersion: version || null }),
+        ),
     },
     citationPack: {
       export: vi.fn().mockResolvedValue(makeCitationPackResult()),
@@ -849,6 +858,13 @@ export function createLkvMock(): LkvMock {
     docs: {
       search: vi.fn().mockResolvedValue({ serverId: 'context7', serverName: 'Context7', results: [], versioned: false, notes: [] }),
       save: vi.fn().mockImplementation(() => Promise.resolve(makeItem('itm_doc', { title: 'Saved doc' }))),
+    },
+    labs: {
+      generate: vi.fn().mockResolvedValue({ lab: null, notFound: true, notice: 'No notes' }),
+      list: vi.fn().mockResolvedValue([]),
+      get: vi.fn().mockResolvedValue(null),
+      check: vi.fn().mockRejectedValue(new Error('no lab')),
+      miss: vi.fn().mockRejectedValue(new Error('no lab')),
     },
   }
 }

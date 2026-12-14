@@ -347,6 +347,8 @@ async function main(): Promise<void> {
     'mcp:addPreset', 'mcp:setDocsSearch',
     // documentation search over MCP (#463)
     'docs:search', 'docs:save',
+    // hands-on labs (#464)
+    'projects:setExamVersion', 'labs:generate', 'labs:list', 'labs:get', 'labs:check', 'labs:miss',
   ]
 
   for (const h of expectedHandlers) {

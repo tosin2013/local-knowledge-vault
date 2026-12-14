@@ -232,6 +232,8 @@ accept it. See [Plugins](#plugins).
   server (`https://mcp.notion.com/mcp`) with OAuth and lists its tools. You can also add other
   Streamable HTTP MCP servers. Documentation servers (Context7, Red Hat Documentation) can be
   searched from chat, and results saved as notes: see [Search the docs](docs/docs-search.md).
+- **Hands-on labs.** Study → Labs makes practice labs for live-system exams (CKA, RHCSA, EX280) from
+  your notes, with cited solution steps and checks you run yourself: see [Hands-on labs](docs/labs.md).
 - **Obsidian bridge.** A local HTTP API on `127.0.0.1:8765`, protected by a bearer token, plus a
   scaffold Obsidian plugin ([`bridges/obsidian-vault/`](bridges/obsidian-vault/)) that inserts a cited
   answer into your note. See [docs/bridges.md](docs/bridges.md).

@@ -38,6 +38,7 @@ local-knowledge-vault/
     media-*.ts          # Media chat ingest (captions → timed notes), voices (code says "personas")
     mcp-client.ts       # in-app MCP client (Streamable HTTP + OAuth)
     docs-search.ts      # search documentation MCP servers, save results as notes (#463)
+    labs.ts             # hands-on labs from notes, pasted-output checks (#464)
     bridge-server.ts    # loopback HTTP bridge on 127.0.0.1:8765 (LKV_BRIDGE_PORT)
     citation-pack.ts    # export an Ask session as an evidence bundle
     secret-store.ts     # safeStorage encryption for keys and tokens (plaintext fallback)

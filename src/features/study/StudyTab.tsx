@@ -6,6 +6,7 @@ import { ReviewView } from './ReviewView'
 import { StudyView } from './StudyView'
 import { TestToNotesView } from './TestToNotesView'
 import { StudyHome } from './StudyHome'
+import { LabsView } from './LabsView'
 import { TalkView } from '../voice/TalkView'
 import { STUDY_SECTIONS, loadStudyProject, saveStudyProject, type StudySection } from './sections'
 
@@ -109,6 +110,7 @@ export const StudyTab = memo(function StudyTab({ section, onSection, onOpenNote,
           />
         )}
         {section === 'quiz' && <StudyView {...viewProps} />}
+        {section === 'labs' && <LabsView project={project} onProjectChange={setProject} onOpenNote={onOpenNote} />}
         {section === 'import' && <TestToNotesView {...viewProps} />}
       </Box>
     </Box>

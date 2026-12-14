@@ -79,7 +79,7 @@ export function closeDb(): void {
  * Future schema changes append `migrateV2`, `migrateV3`, … and bump
  * `SCHEMA_VERSION` rather than editing v1 in place.
  */
-export const SCHEMA_VERSION = 16
+export const SCHEMA_VERSION = 17
 
 function migrate(database: Database.Database): void {
   const version = Number(database.pragma('user_version', { simple: true }))
@@ -133,7 +133,34 @@ function migrate(database: Database.Database): void {
   if (version < 16) {
     migrateV16(database)
   }
+  if (version < 17) {
+    migrateV17(database)
+  }
   database.pragma(`user_version = ${SCHEMA_VERSION}`)
+}
+
+/**
+ * v17 (#464): hands-on labs. Additive only.
+ *
+ * - `project_settings.exam_product` / `exam_version`: what the exam runs on
+ *   (e.g. "OpenShift", "4.21"), entered from the exam page; doc searches from a
+ *   lab default to them.
+ * - `labs`: a generated lab's tasks, steps, checks and progress as JSON, linked
+ *   to the readable `lab` note (deleted with it).
+ */
+function migrateV17(database: Database.Database): void {
+  addColumnIfMissing(database, 'project_settings', 'exam_product', 'TEXT')
+  addColumnIfMissing(database, 'project_settings', 'exam_version', 'TEXT')
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS labs (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_labs_item ON labs(item_id);
+  `)
 }
 
 /**
@@ -1043,11 +1070,36 @@ export function normalizeExamDate(value: string | null | undefined): string | nu
 /** Settings for one project (an absent row means no settings yet). */
 export function getProjectSettings(name: string): ProjectSettings {
   const n = (name ?? '').trim()
-  if (!n) return { name: '', examDate: null, multipleChoice: true }
-  const row = getDb().prepare('SELECT exam_date, mc_mode FROM project_settings WHERE name = ?').get(n) as
-    | { exam_date: string | null; mc_mode: number }
-    | undefined
-  return { name: n, examDate: row?.exam_date ? String(row.exam_date) : null, multipleChoice: row ? Number(row.mc_mode) !== 0 : true }
+  if (!n) return { name: '', examDate: null, multipleChoice: true, examProduct: null, examVersion: null }
+  const row = getDb()
+    .prepare('SELECT exam_date, mc_mode, exam_product, exam_version FROM project_settings WHERE name = ?')
+    .get(n) as { exam_date: string | null; mc_mode: number; exam_product: string | null; exam_version: string | null } | undefined
+  return {
+    name: n,
+    examDate: row?.exam_date ? String(row.exam_date) : null,
+    multipleChoice: row ? Number(row.mc_mode) !== 0 : true,
+    examProduct: row?.exam_product ? String(row.exam_product) : null,
+    examVersion: row?.exam_version ? String(row.exam_version) : null,
+  }
+}
+
+/**
+ * Set (or clear, with empty values) what a project's exam runs on (#464), e.g.
+ * product "OpenShift", version "4.21". Plain text, trimmed and capped.
+ */
+export function setProjectExamVersion(name: string, product: string | null | undefined, version: string | null | undefined): ProjectSettings {
+  const n = (name ?? '').trim()
+  if (!n) throw new Error('Pick a project to set its exam version')
+  const clean = (v: string | null | undefined, max: number) => (v ?? '').replace(/\s+/g, ' ').trim().slice(0, max) || null
+  const ts = nowIso()
+  getDb()
+    .prepare(
+      `INSERT INTO project_settings (name, exam_product, exam_version, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET exam_product = excluded.exam_product, exam_version = excluded.exam_version, updated_at = excluded.updated_at`
+    )
+    .run(n, clean(product, 80), clean(version, 40), ts, ts)
+  return getProjectSettings(n)
 }
 
 /** Set (or clear, with null/'') a project's exam date. */
