@@ -91,6 +91,10 @@ Linux/macOS, or a new Windows user), and a window of about 1280×800.
 - [ ] "Explain it back" works after a reply that cited a note
 - [ ] Piper (Linux and Windows): **Download**, then **Test voice** speaks
 - [ ] macOS: first launch after the keychain prompt shows the window (#439). Try **Allow** once and **Deny** once
+- [ ] Plugins → MCP connections: **Add Context7**, turn on **Use for doc search**, search with a product and version, **Save as note**, then Ask cites the saved note (#463)
+- [ ] Study → Labs: set the exam product and version, **Make a lab**, **Show solution** (steps cite notes or say "Not in your notes"), paste output for a check, **I couldn't do it** makes cards due in Study (#464)
+- [ ] Labs: paste exam objectives, **Make a lab** for one with no lab, and **Suggest a lab** shows reasons (#464, #469)
+- [ ] Upgrade: open a vault from the previous release; notes, Study cards and labs are there
 
 ## Artifacts
 
