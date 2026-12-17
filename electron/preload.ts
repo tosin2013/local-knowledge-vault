@@ -518,7 +518,7 @@ const api = {
       ipcRenderer.invoke('mcp:listTools', id),
     callTool: (input: McpCallToolInput): Promise<McpCallToolResult> =>
       ipcRenderer.invoke('mcp:callTool', input),
-    /** Add a documentation preset (Context7, Red Hat) or return the existing one (#463). */
+    /** Add a documentation preset (Context7, Red Hat Documentation, AWS Knowledge) or return the existing one (#463). */
     addPreset: (presetId: McpPresetId): Promise<McpServerSummary> =>
       ipcRenderer.invoke('mcp:addPreset', presetId),
     /** Allow or stop doc search on one server (#463). */
