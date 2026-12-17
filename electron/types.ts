@@ -1195,8 +1195,24 @@ export interface McpServerSummary {
   docsSearch?: boolean
 }
 
-/** Built-in MCP server presets. Context7 and Red Hat Documentation are documentation servers (#463). */
-export type McpPresetId = 'notion' | 'context7' | 'redhat-docs'
+/**
+ * Built-in MCP server presets. Context7, Red Hat Documentation (#463) and AWS Knowledge (#475)
+ * are documentation servers.
+ */
+export type McpPresetId = 'notion' | 'context7' | 'redhat-docs' | 'aws-knowledge'
+
+/** Result of a server health check (#475). */
+export interface McpCheckResult {
+  ok: boolean
+  /** How long the check took, in milliseconds. */
+  ms: number
+  /** ISO time the check finished. */
+  checkedAt: string
+  toolCount?: number
+  /** The server wants a browser sign-in; the check never starts one. */
+  needsAuth?: boolean
+  error?: string
+}
 
 export interface McpToolSummary {
   name: string

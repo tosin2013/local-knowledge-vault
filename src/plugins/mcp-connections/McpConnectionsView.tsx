@@ -26,14 +26,30 @@ import {
 import HubIcon from '@mui/icons-material/Hub'
 import AddIcon from '@mui/icons-material/Add'
 import type { VaultPluginRenderProps } from '../types'
-import type { McpPresetId, McpServerSummary, McpToolSummary } from '../../../electron/types'
+import type { McpCheckResult, McpPresetId, McpServerSummary, McpToolSummary } from '../../../electron/types'
 import { DocsSearchDialog } from '../../features/docs/DocsSearchDialog'
 
 /** Documentation presets (#463), in the order they're offered. */
 const DOCS_PRESETS: { id: Exclude<McpPresetId, 'notion'>; name: string; blurb: string }[] = [
   { id: 'context7', name: 'Context7', blurb: 'Open-source docs, incl. Kubernetes and RHEL · no sign-in · can search by version' },
   { id: 'redhat-docs', name: 'Red Hat Documentation', blurb: 'Red Hat product docs · Red Hat sign-in in your browser' },
+  { id: 'aws-knowledge', name: 'AWS Knowledge', blurb: 'AWS documentation, blogs and best practices · no sign-in' },
 ]
+
+/** One line describing a health check (#475): OK or the problem, how long it took, and when. */
+export function checkSummary(c: McpCheckResult, now: Date = new Date()): string {
+  const took = c.ms < 1000 ? `${c.ms} ms` : `${(c.ms / 1000).toFixed(1)} s`
+  const at = new Date(c.checkedAt)
+  const when = Number.isNaN(at.getTime())
+    ? ''
+    : ` · checked ${at.toDateString() === now.toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString()}`
+  if (c.ok) {
+    const tools = c.toolCount != null ? ` · ${c.toolCount} tool${c.toolCount === 1 ? '' : 's'}` : ''
+    return `OK · answered in ${took}${tools}${when}`
+  }
+  if (c.needsAuth) return `Needs sign-in · click Connect${when}`
+  return `Not answering: ${c.error || 'unknown error'} · after ${took}${when}`
+}
 
 function statusColor(
   status: McpServerSummary['status']
@@ -79,6 +95,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   const [newName, setNewName] = useState('')
   const [newUrl, setNewUrl] = useState('')
   const [docsOpen, setDocsOpen] = useState(false)
+  const [checks, setChecks] = useState<Record<string, McpCheckResult>>({})
+  const [checkingId, setCheckingId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     if (!window.lkv?.mcp?.listServers) {
@@ -205,6 +223,11 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
         delete next[id]
         return next
       })
+      setChecks((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
       await refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -226,6 +249,48 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
     } finally {
       setBusyId(null)
     }
+  }
+
+  /** Health check (#475). Never opens a sign-in; leaves the connection as it was. */
+  const checkServer = async (id: string) => {
+    if (!window.lkv?.mcp?.check) return
+    setCheckingId(id)
+    try {
+      const result = await window.lkv.mcp.check(id)
+      setChecks((prev) => ({ ...prev, [id]: result }))
+    } catch (e) {
+      setChecks((prev) => ({
+        ...prev,
+        [id]: { ok: false, ms: 0, checkedAt: new Date().toISOString(), error: e instanceof Error ? e.message : String(e) },
+      }))
+    } finally {
+      setCheckingId(null)
+    }
+  }
+
+  const checkButton = (id: string) => (
+    <Button
+      size="small"
+      disabled={busyId !== null || checkingId !== null}
+      onClick={() => void checkServer(id)}
+      startIcon={checkingId === id ? <CircularProgress size={14} /> : undefined}
+    >
+      Check
+    </Button>
+  )
+
+  const checkLine = (id: string) => {
+    const c = checks[id]
+    if (!c) return null
+    return (
+      <Typography
+        variant="caption"
+        role="status"
+        sx={{ display: 'block', mt: 0.5, color: c.ok ? 'success.main' : c.needsAuth ? 'warning.main' : 'error.main' }}
+      >
+        {checkSummary(c)}
+      </Typography>
+    )
   }
 
   const addPreset = async (presetId: Exclude<McpPresetId, 'notion'>) => {
@@ -440,6 +505,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
             </Typography>
           )}
           {notionServer && renderAuthBusy(notionServer.id, notionServer.status)}
+          {notionServer && checkLine(notionServer.id)}
         </CardContent>
         <CardActions>
           {notionServer?.status === 'authorizing' || busyId === notionServer?.id || busyId === 'notion' ? (
@@ -485,6 +551,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
               </Button>
             </>
           )}
+          {notionServer && notionServer.status !== 'authorizing' && checkButton(notionServer.id)}
         </CardActions>
         {notionServer && (toolsById[notionServer.id]?.length || notionServer.toolCount) ? (
           <Box sx={{ px: 2, pb: 2 }}>
@@ -548,6 +615,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
               </Typography>
             )}
             {renderAuthBusy(s.id, s.status)}
+            {checkLine(s.id)}
             <FormControlLabel
               sx={{ mt: 1 }}
               control={
@@ -589,6 +657,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
                 {retryLabel(s.status)}
               </Button>
             )}
+            {s.status !== 'authorizing' && busyId !== s.id && checkButton(s.id)}
             <Button size="small" color="error" disabled={busyId !== null} onClick={() => void removeServer(s.id)}>
               Remove
             </Button>

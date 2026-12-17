@@ -60,6 +60,27 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n…` : text
 }
 
+const LIST_KEYS = ['results', 'items', 'documents', 'result'] as const
+const WRAPPER_KEYS = ['content', 'data', 'response'] as const
+
+/**
+ * The list of results in a parsed JSON answer: the value itself, a list under a
+ * known key, or one level down. AWS Knowledge wraps it as `{content: {result: [...]}}`
+ * (seen 2026-12-17, #475).
+ */
+function resultList(data: unknown, depth = 0): unknown[] | null {
+  if (Array.isArray(data)) return data
+  if (!data || typeof data !== 'object') return null
+  const obj = data as Record<string, unknown>
+  for (const k of LIST_KEYS) if (Array.isArray(obj[k])) return obj[k] as unknown[]
+  if (depth > 0) return null
+  for (const k of WRAPPER_KEYS) {
+    const inner = resultList(obj[k], depth + 1)
+    if (inner) return inner
+  }
+  return null
+}
+
 function fromJson(text: string, version?: string, source?: string): DocsSearchResult[] | null {
   const trimmed = text.trim()
   if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) return null
@@ -69,12 +90,8 @@ function fromJson(text: string, version?: string, source?: string): DocsSearchRe
   } catch {
     return null
   }
-  const list = Array.isArray(data)
-    ? data
-    : data && typeof data === 'object'
-      ? ((data as Record<string, unknown>).results ?? (data as Record<string, unknown>).items ?? (data as Record<string, unknown>).documents)
-      : null
-  if (!Array.isArray(list)) return null
+  const list = resultList(data)
+  if (!list) return null
   const out: DocsSearchResult[] = []
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue

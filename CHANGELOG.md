@@ -6,6 +6,15 @@ uses the matching section below as the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- **AWS Knowledge** is a one-click documentation server in **Plugins → MCP connections**, next to Context7 and Red Hat Documentation. No sign-in. (#475)
+- **Check** on each server card in MCP connections shows whether the server answers, how long it took and when it was checked. It never opens a sign-in page. (#475)
+
+### Fixed
+
+- Doc search reads results that a server nests one level down, as AWS Knowledge does, so they show as separate titled results. (#475)
+
 ## [0.8.0] — Search the docs and hands-on labs
 
 Prepare for hands-on certification exams such as CKA, RHCSA or EX280. Search official documentation

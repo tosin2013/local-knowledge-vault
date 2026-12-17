@@ -141,6 +141,13 @@ describe('McpConnectionsView: documentation servers (#463)', () => {
     expect(screen.getByRole('button', { name: 'Add Red Hat Documentation' })).toBeInTheDocument()
   })
 
+  it('offers AWS Knowledge as a preset (#475)', async () => {
+    const lkv = lkvMock()
+    render(<McpConnectionsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add AWS Knowledge' }))
+    await waitFor(() => expect(lkv.mcp.addPreset).toHaveBeenCalledWith('aws-knowledge'))
+  })
+
   it('hides a preset that is already added', async () => {
     lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { name: 'Context7', preset: 'context7' })])
     render(<McpConnectionsView />)

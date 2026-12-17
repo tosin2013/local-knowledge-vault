@@ -29,6 +29,7 @@ import {
   connectMcpServer,
   listMcpTools,
   callMcpTool,
+  checkMcpServer,
 } from '../electron/mcp-client'
 
 let passed = 0
@@ -335,6 +336,15 @@ async function main(): Promise<void> {
   assert(duplicate.id === added.id, 'adding the same URL returns the existing server')
   assert(listMcpServers().some((s) => s.id === added.id), 'server appears in listMcpServers')
 
+  // --- health check before sign-in (#475): reports it, never opens a browser ---
+  console.log('Check before sign-in (#475)')
+  const preCheck = await checkMcpServer(added.id)
+  assert(preCheck.ok === false && preCheck.needsAuth === true, 'check reports that the server needs sign-in')
+  assert(/sign in/i.test(preCheck.error ?? ''), 'the check says to sign in')
+  assert(mockState.openExternalCount === 0, 'check did not open a browser')
+  assert(typeof preCheck.ms === 'number' && !Number.isNaN(Date.parse(preCheck.checkedAt)), 'check reports time taken and when')
+  assert(listMcpServers().find((s) => s.id === added.id)?.status !== 'connected', 'check did not connect the server')
+
   // --- connect (full OAuth flow, driven by the SDK's authProvider) ---
   console.log('Connect (OAuth)')
   const connected = await connectWithOAuth(added.id, nextAuthUrl)
@@ -352,10 +362,21 @@ async function main(): Promise<void> {
   const echoed = await callMcpTool(added.id, 'echo', { text: 'hello' })
   assert(JSON.stringify(echoed.content).includes('echo: hello'), 'echo tool returns its argument')
 
+  console.log('Check (#475)')
+  const liveCheck = await checkMcpServer(added.id)
+  assert(liveCheck.ok === true && liveCheck.toolCount === 2, 'check of a connected server lists its tools')
+
   // --- disconnect ---
   console.log('Disconnect')
   const disconnected = await disconnectMcpServer(added.id)
   assert(disconnected.status === 'disconnected', 'disconnect sets status disconnected')
+  const quietCheck = await checkMcpServer(added.id)
+  assert(quietCheck.ok === true && quietCheck.toolCount === 2, 'check of a disconnected server uses saved sign-in quietly')
+  assert(listMcpServers().find((s) => s.id === added.id)?.status === 'disconnected', 'check leaves a disconnected server disconnected')
+  const dead = addMcpServer({ name: 'Dead', url: 'http://127.0.0.1:9/mcp' })
+  const deadCheck = await checkMcpServer(dead.id)
+  assert(deadCheck.ok === false && !deadCheck.needsAuth && !!deadCheck.error, 'check of an unreachable server reports the error')
+  await removeMcpServer(dead.id)
 
   // --- reconnect with still-valid tokens (no re-OAuth) ---
   console.log('Reconnect (still-valid tokens)')

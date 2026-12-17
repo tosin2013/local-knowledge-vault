@@ -22,7 +22,7 @@ automatically), and you can add a cloud provider or a shareable plugin in a few 
 **Prepare for hands-on certification exams** such as CKA, RHCSA or OpenShift EX280:
 
 - **Search the docs:** when your notes don't have the answer, search Context7, Red Hat
-  Documentation or another documentation server for your exam's product version, and save what you
+  Documentation, AWS Knowledge or another documentation server for your exam's product version, and save what you
   need as a note that later answers cite. See [Search the docs](docs/docs-search.md).
 - **Hands-on labs:** Study → Labs makes a timed lab from your notes. Every solution step cites a
   note or says "Not in your notes". You do the tasks on your own system and paste what the check
@@ -242,7 +242,7 @@ accept it. See [Plugins](#plugins).
 - **Trash.** Deleted notes go to Trash first, where you can restore them or empty it.
 - **MCP client.** **Plugins → MCP connections → Connect Notion** signs in to Notion's hosted MCP
   server (`https://mcp.notion.com/mcp`) with OAuth and lists its tools. You can also add other
-  Streamable HTTP MCP servers. Documentation servers (Context7, Red Hat Documentation) can be
+  Streamable HTTP MCP servers. Documentation servers (Context7, Red Hat Documentation, AWS Knowledge) can be
   searched from chat, and results saved as notes: see [Search the docs](docs/docs-search.md).
 - **Obsidian bridge.** A local HTTP API on `127.0.0.1:8765`, protected by a bearer token, plus a
   scaffold Obsidian plugin ([`bridges/obsidian-vault/`](bridges/obsidian-vault/)) that inserts a cited
@@ -348,7 +348,7 @@ What leaves your machine:
   that is a cloud provider it receives an excerpt of the page.
 - **Media chat** contacts YouTube (through `yt-dlp` and the embedded player) only for YouTube media.
 - **Notion** is contacted only if you connect it under MCP connections.
-- **Documentation servers** (Context7, Red Hat Documentation, or any you add) receive your search
+- **Documentation servers** (Context7, Red Hat Documentation, AWS Knowledge, or any you add) receive your search
   words only when you search them, and only after you turn on doc search for that server.
 - The Obsidian bridge listens on `127.0.0.1` only and requires a per-install bearer token (shown
   in **AI providers → Vault Bridge**). Do not expose or port-forward that port.
