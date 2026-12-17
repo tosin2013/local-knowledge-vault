@@ -421,6 +421,8 @@ async function main(): Promise<void> {
   const u = 'https://docs.example.test/mcp'
   assert(plainMcpError('SSE error: TypeError: fetch failed: getaddrinfo ENOTFOUND docs.example.test', u) === "Can't find docs.example.test. Check the address.", 'unknown host')
   assert(/^Nothing answered at docs\.example\.test\./.test(plainMcpError('fetch failed: connect ECONNREFUSED 1.2.3.4:443', u)), 'connection refused')
+  assert(/^Nothing answered at/.test(plainMcpError('TypeError: fetch failed: UND_ERR_SOCKET', u)) && /^Nothing answered at/.test(plainMcpError('fetch failed: other side closed', u)), 'a closed socket')
+  assert(plainMcpError('TypeError: fetch failed', u) === "Couldn't reach docs.example.test. Check the address and your connection.", 'a bare fetch failure')
   assert(/invalid security certificate/.test(plainMcpError('SSE error: TypeError: fetch failed: certificate has expired', u)), 'bad certificate')
   assert(/^No MCP server at that address \(docs\.example\.test answered 404\)/.test(plainMcpError('SSE error: Non-200 status code (404)', u)), 'not an MCP server (404)')
   assert(/refused the connection \(403\)/.test(plainMcpError('Error POSTing to endpoint (HTTP 403): Forbidden', u)), 'forbidden')

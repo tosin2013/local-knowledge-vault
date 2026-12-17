@@ -755,7 +755,7 @@ export function plainMcpError(raw: string, url: string): string {
     /* keep the address as given */
   }
   if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(raw)) return `Can't find ${host}. Check the address.`
-  if (/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|bad port|socket hang up/i.test(raw)) {
+  if (/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT|other side closed|bad port|socket hang up/i.test(raw)) {
     return `Nothing answered at ${host}. Check the address and that the server is running.`
   }
   if (/certificate|CERT_|SSL|TLS/i.test(raw)) return `${host} has an invalid security certificate, so Vault won't connect.`
@@ -768,6 +768,7 @@ export function plainMcpError(raw: string, url: string): string {
   if (code === 429) return `${host} is busy (too many requests). Try again in a minute.`
   if (code >= 500 && code < 600) return `${host} had a problem (${code}). Try again later.`
   const cleaned = raw.replace(/^(?:\s*(?:SSE error|Streamable HTTP error|Error POSTing to endpoint|TypeError|Error):\s*)+/i, '').replace(/^fetch failed:?\s*/i, '')
+  if (!cleaned.trim() && /fetch failed/i.test(raw)) return `Couldn't reach ${host}. Check the address and your connection.`
   const text = cleaned.trim() || raw.trim() || 'Unknown error'
   return text.length > 160 ? `${text.slice(0, 157)}…` : text
 }
