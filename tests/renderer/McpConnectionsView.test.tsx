@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { McpConnectionsView, checkSummary } from '../../src/plugins/mcp-connections/McpConnectionsView'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { McpConnectionsView, checkSummary, shortToolDescription } from '../../src/plugins/mcp-connections/McpConnectionsView'
 import { lkvMock, makeMcpServer, makeMcpTool } from './lkv'
 
 describe('McpConnectionsView', () => {
@@ -151,3 +151,59 @@ describe('McpConnectionsView: headings and status after Check (#475)', () => {
   })
 })
 
+
+describe('McpConnectionsView: second review (#475)', () => {
+  it('shows an add error inside the dialog, in plain words, without the IPC prefix', async () => {
+    const lkv = lkvMock()
+    lkv.mcp.addServer.mockRejectedValue(
+      new Error("Error invoking remote method 'mcp:addServer': Error: That isn't a full web address."),
+    )
+    render(<McpConnectionsView />)
+    fireEvent.click(await screen.findByText('Add MCP server'))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'X' } })
+    fireEvent.change(screen.getByLabelText('URL (Streamable HTTP)'), { target: { value: 'not a url' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText("That isn't a full web address.")).toBeInTheDocument()
+    expect(screen.queryByText(/Error invoking remote method/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('URL (Streamable HTTP)'), { target: { value: 'https://x/mcp' } })
+    expect(within(dialog).queryByText("That isn't a full web address.")).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the last check kept by Vault when the page opens again', async () => {
+    lkvMock().mcp.listServers.mockResolvedValue([
+      makeMcpServer('mcp_1', {
+        name: 'Other',
+        url: 'https://x/mcp',
+        lastCheck: { ok: true, ms: 230, checkedAt: new Date().toISOString(), toolCount: 5 },
+      }),
+    ])
+    render(<McpConnectionsView />)
+    expect(await screen.findByText(/^OK · answered in 230 ms · 5 tools/)).toBeInTheDocument()
+  })
+
+  it('lists tools with a short description and keeps the full text on hover', async () => {
+    const lkv = lkvMock()
+    lkv.mcp.listServers.mockResolvedValue([makeMcpServer('mcp_1', { name: 'AWS', status: 'connected' })])
+    const long = 'AWS docs search. Each result is verbatim page text.\n\nPick ONE topic and more rules.'
+    lkv.mcp.listTools.mockResolvedValue([makeMcpTool('aws___search_documentation', { description: long })])
+    render(<McpConnectionsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh tools' }))
+    const short = await screen.findByText('AWS docs search.')
+    expect(short.closest('[title]')?.getAttribute('title')).toBe(long)
+    expect(screen.queryByText(/Pick ONE topic/)).not.toBeInTheDocument()
+  })
+
+  it('cuts descriptions to the first sentence or 140 characters', () => {
+    expect(shortToolDescription(undefined)).toBeUndefined()
+    expect(shortToolDescription('  ')).toBeUndefined()
+    expect(shortToolDescription('Retrieve a list of all AWS regions.')).toBe('Retrieve a list of all AWS regions.')
+    expect(shortToolDescription('Uses v1.2 of the API. More.')).toBe('Uses v1.2 of the API.')
+    expect(shortToolDescription('No full stop here\nsecond line')).toBe('No full stop here')
+    const cut = shortToolDescription('x'.repeat(200))
+    expect(cut?.length).toBe(140)
+    expect(cut?.endsWith('…')).toBe(true)
+  })
+})

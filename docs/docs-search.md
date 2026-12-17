@@ -34,7 +34,10 @@ Everything is on the server's card in **Plugins → MCP connections**:
   when it was checked. It never opens a sign-in page and leaves the server connected or disconnected
   as it was. A server that needs you to sign in shows "Needs sign-in"; click **Connect**. Problems are
   in plain words, for example "Can't find docs.example.com. Check the address." or "No MCP server at
-  that address".
+  that address". A check gives up after 15 seconds and closes its connection. The last result stays
+  on the card until you quit Vault, and a check of a signed-out server saves nothing.
+- **Tools**: a connected server lists its tools with the first sentence of each description. Hold
+  the pointer over one to read all of it.
 
 ## Use it
 

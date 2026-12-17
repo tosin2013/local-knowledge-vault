@@ -69,6 +69,21 @@ function statusColor(
   }
 }
 
+/** An IPC error without Electron's "Error invoking remote method 'x': Error:" prefix. */
+const ipcMessage = (e: unknown): string =>
+  e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(e)
+
+/**
+ * A tool's description cut to its first sentence or line (at most 140 characters), so cards
+ * stay short for servers such as AWS Knowledge whose descriptions run to pages (#475).
+ */
+export function shortToolDescription(d: string | undefined): string | undefined {
+  const firstLine = d?.trim().split('\n')[0].trim()
+  if (!firstLine) return undefined
+  const sentence = firstLine.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? firstLine
+  return sentence.length > 140 ? `${sentence.slice(0, 139).trimEnd()}…` : sentence
+}
+
 function statusLabel(status: McpServerSummary['status']): string {
   switch (status) {
     case 'connected':
@@ -94,6 +109,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newUrl, setNewUrl] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
   const [docsOpen, setDocsOpen] = useState(false)
   const [checks, setChecks] = useState<Record<string, McpCheckResult>>({})
   const [checkingId, setCheckingId] = useState<string | null>(null)
@@ -282,7 +298,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   )
 
   const checkLine = (id: string) => {
-    const c = checks[id]
+    // Results are also kept in the main process, so they survive leaving this page.
+    const c = checks[id] ?? servers.find((s) => s.id === id)?.lastCheck
     if (!c) return null
     return (
       <Typography
@@ -325,7 +342,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
 
   const submitAdd = async () => {
     if (!window.lkv?.mcp) return
-    setError(null)
+    setAddError(null)
     try {
       await window.lkv.mcp.addServer({ name: newName.trim(), url: newUrl.trim() })
       setAddOpen(false)
@@ -333,7 +350,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
       setNewUrl('')
       await refresh()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      // Shown inside the dialog, where the address is, not behind it.
+      setAddError(ipcMessage(e))
     }
   }
 
@@ -430,7 +448,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
               <ListItem key={t.name} disableGutters sx={{ py: 0.25 }}>
                 <ListItemText
                   primary={t.name}
-                  secondary={t.description}
+                  secondary={shortToolDescription(t.description)}
+                  title={t.description}
                   slotProps={{
                     primary: { variant: 'body2', sx: { fontFamily: 'monospace' } },
                     secondary: { variant: 'caption' },
@@ -671,7 +690,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
                 <ListItem key={t.name} disableGutters sx={{ py: 0.25 }}>
                   <ListItemText
                     primary={t.name}
-                    secondary={t.description}
+                    secondary={shortToolDescription(t.description)}
+                    title={t.description}
                     slotProps={{
                       primary: { variant: 'body2', sx: { fontFamily: 'monospace' } },
                       secondary: { variant: 'caption' },
@@ -706,10 +726,19 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
 
       <DocsSearchDialog open={docsOpen} onClose={() => setDocsOpen(false)} />
 
-      <Dialog open={addOpen} onClose={() => setAddOpen(false)} fullWidth maxWidth="sm">
+      <Dialog
+        open={addOpen}
+        onClose={() => {
+          setAddOpen(false)
+          setAddError(null)
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
         <DialogTitle>Add MCP server</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            {addError && <Alert severity="error">{addError}</Alert>}
             <TextField
               label="Name"
               value={newName}
@@ -721,7 +750,11 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
             <TextField
               label="URL (Streamable HTTP)"
               value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
+              onChange={(e) => {
+                setNewUrl(e.target.value)
+                setAddError(null)
+              }}
+              error={addError != null}
               fullWidth
               size="small"
               placeholder="https://example.com/mcp"
@@ -730,7 +763,14 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setAddOpen(false)}>Cancel</Button>
+          <Button
+            onClick={() => {
+              setAddOpen(false)
+              setAddError(null)
+            }}
+          >
+            Cancel
+          </Button>
           <Button
             variant="contained"
             disabled={!newName.trim() || !newUrl.trim()}

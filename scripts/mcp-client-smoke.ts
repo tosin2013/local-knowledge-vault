@@ -322,14 +322,14 @@ async function main(): Promise<void> {
   try {
     addMcpServer({ name: 'X', url: 'not-a-url' })
     assert(false, 'invalid URL is rejected')
-  } catch {
-    assert(true, 'invalid URL is rejected')
+  } catch (e) {
+    assert(/^That isn't a full web address\./.test(e instanceof Error ? e.message : ''), 'invalid URL is rejected in plain words')
   }
   try {
     addMcpServer({ name: 'X', url: 'ftp://example.com/mcp' })
     assert(false, 'non-http(s) URL is rejected')
-  } catch {
-    assert(true, 'non-http(s) URL is rejected')
+  } catch (e) {
+    assert(/must start with https:\/\//.test(e instanceof Error ? e.message : ''), 'non-http(s) URL is rejected in plain words')
   }
   const added = addMcpServer({ name: 'Mock', url: mock.mcpUrl })
   assert(added.id.startsWith('mcp_'), 'add returns a generated id')
@@ -345,6 +345,11 @@ async function main(): Promise<void> {
   assert(mockState.openExternalCount === 0, 'check did not open a browser')
   assert(typeof preCheck.ms === 'number' && !Number.isNaN(Date.parse(preCheck.checkedAt)), 'check reports time taken and when')
   assert(listMcpServers().find((s) => s.id === added.id)?.status === 'needs_auth', 'after the check the status says Needs sign-in, matching the check')
+  const savedClient = () =>
+    (JSON.parse(fs.readFileSync(path.join(tmpDir, 'mcp-servers.json'), 'utf8')) as { servers: { id: string; client?: unknown }[] })
+      .servers.find((s) => s.id === added.id)?.client
+  assert(mockState.registrationCount >= 1 && savedClient() === undefined, 'a signed-out check saves no sign-in client')
+  assert(listMcpServers().find((s) => s.id === added.id)?.lastCheck?.checkedAt === preCheck.checkedAt, 'the last check is kept with the server, so it outlasts the page')
   try {
     await connectMcpServer(added.id, { interactive: false })
     assert(false, 'a quiet connect does not sign in')
@@ -352,6 +357,8 @@ async function main(): Promise<void> {
     assert(/Sign in to/.test(e instanceof Error ? e.message : String(e)) && listMcpServers().find((s) => s.id === added.id)?.status === 'needs_auth', 'a quiet connect that needs sign-in leaves Needs sign-in, not Error')
   }
   assert(mockState.openExternalCount === 0, 'still no browser opened')
+  assert(savedClient() === undefined, 'nor does a quiet connect')
+  const registrationsBeforeConnect = mockState.registrationCount
 
   // --- connect (full OAuth flow, driven by the SDK's authProvider) ---
   console.log('Connect (OAuth)')
@@ -359,7 +366,7 @@ async function main(): Promise<void> {
   assert(connected.server.status === 'connected', 'connect sets status connected')
   assert(connected.tools.length === 2, 'connect lists 2 tools')
   assert(mockState.openExternalCount === 1, 'opened the authorization URL once')
-  assert(mockState.registrationCount === 1, 'registered the client once')
+  assert(mockState.registrationCount === registrationsBeforeConnect + 1 && savedClient() !== undefined, 'Connect registers the client once and saves it')
   assert(mockState.exchangeCount === 1, 'exchanged the authorization code once')
 
   // --- list / call tools ---
@@ -392,6 +399,25 @@ async function main(): Promise<void> {
     assert(/^Nothing answered at/.test(m) && listMcpServers().find((s) => s.id === dead.id)?.error === m, 'connect errors are in plain words too, on the card and thrown')
   }
   await removeMcpServer(dead.id)
+
+  // A server that accepts the connection but never answers: the check gives up and hangs up (#475).
+  let hungOpen = 0
+  let hungClosed = 0
+  const hung = http.createServer((req) => {
+    hungOpen++
+    req.socket.on('close', () => hungClosed++)
+  })
+  await new Promise<void>((r) => hung.listen(0, '127.0.0.1', () => r()))
+  const hungPort = (hung.address() as { port: number }).port
+  const hungServer = addMcpServer({ name: 'Hung', url: `http://127.0.0.1:${hungPort}/mcp` })
+  const hungCheck = await checkMcpServer(hungServer.id, { timeoutMs: 300 })
+  assert(!hungCheck.ok && /did not answer within/.test(hungCheck.error ?? ''), `a check of a server that never answers times out — "${hungCheck.error}"`)
+  await new Promise((r) => setTimeout(r, 300))
+  assert(hungOpen === 1 && hungClosed === hungOpen, `the timed-out check cancelled its connection, with no SSE retry (${hungClosed}/${hungOpen} closed)`)
+  await removeMcpServer(hungServer.id)
+  assert(listMcpServers().every((s) => s.id !== hungServer.id), 'removed server is gone')
+  hung.closeAllConnections()
+  await new Promise((r) => hung.close(() => r(undefined)))
 
   // --- reconnect with still-valid tokens (no re-OAuth) ---
   console.log('Reconnect (still-valid tokens)')
