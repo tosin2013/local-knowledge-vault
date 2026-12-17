@@ -6,15 +6,6 @@ uses the matching section below as the release notes.
 
 ## [Unreleased]
 
-### Added
-
-- **AWS Knowledge** is a one-click documentation server in **Plugins → MCP connections**, next to Context7 and Red Hat Documentation. No sign-in. (#475)
-- **Check** on each server card in MCP connections shows whether the server answers, how long it took and when it was checked, and the card's status updates to match. It never opens a sign-in page. Connection problems are in plain words, such as "Can't find docs.example.com. Check the address." The last result stays on the card while Vault runs, and a check that gets no answer within 15 seconds closes its connection. Built-in documentation servers are listed under their own heading. A connected server's tools show a one-sentence description. An address that isn't valid is explained inside the Add dialog. (#475)
-
-### Fixed
-
-- Doc search reads results that a server nests one level down, as AWS Knowledge does, so they show as separate titled results. (#475)
-
 ## [0.8.0] — Search the docs and hands-on labs
 
 Prepare for hands-on certification exams such as CKA, RHCSA or EX280. Search official documentation
@@ -26,12 +17,17 @@ Known limits: this version was tested by hand on macOS (Apple Silicon). The Linu
 the Windows installer are built and packaged by CI.
 
 ### Added
-- **Search the docs.** When your notes don't have the answer, search an official documentation server and save what you need as a note. The next answer cites it like any other note. Context7 and Red Hat Documentation are one click away in **Plugins → MCP connections**, and other servers can be added by URL. Doc search is off until you turn it on for a server, only read-only tools are used, and you can ask for a specific product version, for example the one your exam uses. See [Search the docs](docs/docs-search.md). (#463)
+- **Search the docs.** When your notes don't have the answer, search an official documentation server and save what you need as a note. The next answer cites it like any other note. Context7, Red Hat Documentation and AWS Knowledge are one click away in **Plugins → MCP connections**, and other servers can be added by URL. Doc search is off until you turn it on for a server, only read-only tools are used, and you can ask for a specific product version, for example the one your exam uses. See [Search the docs](docs/docs-search.md). (#463)
+- **Check** on each server card in MCP connections shows whether the server answers, how long it took and when it was checked, and the card's status updates to match. It never opens a sign-in page, and connection problems are in plain words, such as "Can't find docs.example.com. Check the address." Built-in documentation servers are listed under their own heading. (#475)
 - **Hands-on labs** (Study → Labs), for exams taken on a live system such as CKA, RHCSA or EX280. Vault makes a short scenario from a project's notes: tasks with hints, a check command for each, hidden solution steps and a time budget. Every solution step cites the note it came from or says **Not in your notes**, with a doc search one click away. Enter your exam's product and version from the official exam page; doc searches from a lab start with that version, and steps from docs for another version are marked. You do the tasks on your own practice system and paste what the check prints: Vault never runs commands. Missed tasks come back in Study as due cards. Paste the exam's public objectives to see which have a lab and which have notes, and make a lab for a gap in one click. After you change the exam version, Labs lists the labs and saved doc pages made for another version. See [Hands-on labs](docs/labs.md). (#464)
 - **Suggest a lab**: not sure what to practise? Labs suggests up to three things with the reason for each, such as an exam objective with no lab whose notes are Shaky, a lab with tasks you couldn't do (first in the week before the exam), or "save documentation first" for an objective your notes don't cover. Suggestions come from fixed rules over your own data, not a model. (#469)
 
 ### Changed
 - The old per-note review schedule, kept as a backup since card scheduling arrived in 0.4.0, is removed from your vault on launch once every row in it has a card. If any row doesn't, the backup is kept and the count is logged. (#289)
+
+### Fixed
+- The MCP connections page scrolls again; with several servers added, cards were cut off and their buttons hidden. (#477)
+- Doc search reads results that a server nests one level down, as AWS Knowledge does, so they show as separate titled results. (#475)
 
 ## [0.7.0] — Talk it through
 
