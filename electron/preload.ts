@@ -74,6 +74,7 @@ import type {
   McpAddServerInput,
   McpCallToolInput,
   McpCallToolResult,
+  McpCheckResult,
   McpConnectResult,
   McpPresetId,
   McpServerSummary,
@@ -523,6 +524,7 @@ const api = {
     /** Allow or stop doc search on one server (#463). */
     setDocsSearch: (id: string, on: boolean): Promise<McpServerSummary> =>
       ipcRenderer.invoke('mcp:setDocsSearch', id, on),
+    check: (id: string): Promise<McpCheckResult> => ipcRenderer.invoke('mcp:check', id),
   },
   /** Search documentation MCP servers and save results as notes (#463). */
   docs: {

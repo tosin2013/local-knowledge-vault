@@ -32,6 +32,7 @@ import { SECRET_MCP_TOKENS_FILE } from './secret-files'
 import type {
   McpAddServerInput,
   McpCallToolResult,
+  McpCheckResult,
   McpConnectResult,
   McpPresetId,
   McpServerStatus,
@@ -51,12 +52,14 @@ const NOTION_MCP_URL = 'https://mcp.notion.com/mcp'
 const NOTION_PRESET_ID = 'notion'
 
 /**
- * Documentation servers offered as one-click presets (#463). Both were probed on
- * 2026-12-14: Context7 answers without sign-in; Red Hat uses MCP OAuth (Red Hat SSO).
+ * Documentation servers offered as one-click presets (#463). Context7 and Red Hat were
+ * probed on 2026-12-14: Context7 answers without sign-in; Red Hat uses MCP OAuth (Red Hat SSO).
+ * AWS Knowledge was probed on 2026-12-17 (#475): no sign-in, rate-limited, read-only tools.
  */
 export const DOCS_PRESETS: Record<Exclude<McpPresetId, 'notion'>, { name: string; url: string }> = {
   context7: { name: 'Context7', url: 'https://mcp.context7.com/mcp' },
   'redhat-docs': { name: 'Red Hat Documentation', url: 'https://docs-mcp.api.redhat.com/mcp' },
+  'aws-knowledge': { name: 'AWS Knowledge', url: 'https://knowledge-mcp.global.api.aws' },
 }
 
 type ClientCredentials = {
@@ -381,6 +384,8 @@ class VaultOAuthProvider implements OAuthClientProvider {
   private verifier: string | null = null
   /** False for background reconnects (doc search): never open a browser to sign in. */
   private readonly interactive: boolean
+  /** Set when the server asked for a browser sign-in this provider would not start. */
+  signInRequired = false
 
   constructor(id: string, server: StoredServer, interactive = true) {
     this.id = id
@@ -450,6 +455,7 @@ class VaultOAuthProvider implements OAuthClientProvider {
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
     if (!this.interactive) {
+      this.signInRequired = true
       throw new Error(`Sign in to ${this.server.name} in Plugins → MCP connections first`)
     }
     const state = authorizationUrl.searchParams.get('state') ?? ''
@@ -696,9 +702,17 @@ export async function connectMcpServer(id: string, opts: { interactive?: boolean
     summary.toolCount = session.tools.length
     return { server: summary, tools: session.tools }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
+    const raw = errorText(e)
+    if (provider.signInRequired) {
+      // Report the sign-in, not the fallback transport's error that followed it.
+      const signIn = `Sign in to ${server.name} in Plugins → MCP connections first`
+      statusOverride.set(id, { status: 'needs_auth', error: signIn })
+      throw new Error(signIn)
+    }
+    const msg = plainMcpError(raw, server.url)
+    if (msg !== raw) console.warn(`[mcp] connect ${server.name}: ${raw}`)
     statusOverride.set(id, { status: 'error', error: msg })
-    throw e
+    throw msg === raw ? e : new Error(msg)
   }
 }
 
@@ -729,9 +743,112 @@ export async function callMcpTool(
   }
 }
 
+/**
+ * A connection error in plain words (#475). Network, certificate and HTTP status errors
+ * get a short explanation; anything else keeps its message without the transport prefixes.
+ */
+export function plainMcpError(raw: string, url: string): string {
+  let host = url
+  try {
+    host = new URL(url).host
+  } catch {
+    /* keep the address as given */
+  }
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(raw)) return `Can't find ${host}. Check the address.`
+  if (/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT|other side closed|bad port|socket hang up/i.test(raw)) {
+    return `Nothing answered at ${host}. Check the address and that the server is running.`
+  }
+  if (/certificate|CERT_|SSL|TLS/i.test(raw)) return `${host} has an invalid security certificate, so Vault won't connect.`
+  const status = raw.match(/status code \(?(\d{3})\)?|HTTP (\d{3})/i)
+  const code = Number(status?.[1] ?? status?.[2])
+  if (code === 404 || code === 405) {
+    return `No MCP server at that address (${host} answered ${code}). Check the full address; it often ends in /mcp.`
+  }
+  if (code === 401 || code === 403) return `${host} refused the connection (${code}).`
+  if (code === 429) return `${host} is busy (too many requests). Try again in a minute.`
+  if (code >= 500 && code < 600) return `${host} had a problem (${code}). Try again later.`
+  const cleaned = raw.replace(/^(?:\s*(?:SSE error|Streamable HTTP error|Error POSTing to endpoint|TypeError|Error):\s*)+/i, '').replace(/^fetch failed:?\s*/i, '')
+  if (!cleaned.trim() && /fetch failed/i.test(raw)) return `Couldn't reach ${host}. Check the address and your connection.`
+  const text = cleaned.trim() || raw.trim() || 'Unknown error'
+  return text.length > 160 ? `${text.slice(0, 157)}…` : text
+}
+
+/** An error's message, plus its cause's code or message (fetch hides ECONNREFUSED there). */
+function errorText(e: unknown): string {
+  if (!(e instanceof Error)) return String(e)
+  const cause = (e as Error & { cause?: unknown }).cause as { code?: unknown; message?: unknown } | undefined
+  const extra = cause ? String(cause.code ?? cause.message ?? '') : ''
+  return extra && !e.message.includes(extra) ? `${e.message}: ${extra}` : e.message
+}
+
+/** How long a health check waits for a server before giving up (#475). */
+export const MCP_CHECK_TIMEOUT_MS = 15_000
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} seconds`)), ms)
+  })
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * Health check (#475): ask the server for its tool list and time the answer.
+ * Uses the live session when there is one; otherwise connects quietly and closes
+ * again, so the server's Connected/Disconnected state is unchanged. Never opens a
+ * browser: a server that wants a sign-in is reported as `needsAuth`.
+ */
+export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = {}): Promise<McpCheckResult> {
+  const server = getServer(id)
+  if (!server) throw new Error(`MCP server not found: ${id}`)
+  const timeoutMs = opts.timeoutMs ?? MCP_CHECK_TIMEOUT_MS
+  const started = Date.now()
+  const done = (r: Omit<McpCheckResult, 'ms' | 'checkedAt'>): McpCheckResult => ({
+    ...r,
+    ms: Date.now() - started,
+    checkedAt: new Date().toISOString(),
+  })
+  const session = live.get(id)
+  if (session) {
+    try {
+      const listed = await withTimeout(session.client.listTools(), timeoutMs, server.name)
+      session.tools = (listed.tools || []).map(toolSummary)
+      return done({ ok: true, toolCount: session.tools.length })
+    } catch (e) {
+      return done({ ok: false, error: plainMcpError(errorText(e), server.url) })
+    }
+  }
+  const provider = new VaultOAuthProvider(id, server, false)
+  let quiet: LiveSession | null = null
+  try {
+    quiet = await withTimeout(connectMcpSession(server.url, provider), timeoutMs, server.name)
+    const authFree = !getTokens(id)?.access_token
+    if (server.authFree !== authFree) updateServer(id, { authFree })
+    // An old Error or Needs sign-in chip no longer applies; the server is simply not connected.
+    const prior = statusOverride.get(id)?.status
+    if (prior === 'error' || prior === 'needs_auth') statusOverride.set(id, { status: 'disconnected' })
+    return done({ ok: true, toolCount: quiet.tools.length })
+  } catch (e) {
+    if (provider.signInRequired) {
+      // The card's chip should agree with the check line.
+      statusOverride.set(id, { status: 'needs_auth' })
+      return done({ ok: false, needsAuth: true, error: `${server.name} needs you to sign in. Click Connect.` })
+    }
+    return done({ ok: false, error: plainMcpError(errorText(e), server.url) })
+  } finally {
+    if (quiet) {
+      try {
+        await quiet.client.close()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
 /* ---- Documentation servers (#463) ---- */
 
-/** Add a documentation preset (Context7, Red Hat), or return it if already added. */
+/** Add a documentation preset (Context7, Red Hat, AWS Knowledge), or return it if already added. */
 export function addPresetServer(presetId: McpPresetId): McpServerSummary {
   if (presetId === 'notion') return ensureNotionServer()
   const preset = DOCS_PRESETS[presetId]

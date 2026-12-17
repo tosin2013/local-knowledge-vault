@@ -11,12 +11,30 @@ exam's product version matter.
 ## Set it up
 
 1. Open **Plugins → MCP connections**.
-2. Under **Documentation servers**, click **Add Context7** or **Add Red Hat Documentation**.
+2. Under **Add a documentation server**, click **Add Context7**, **Add Red Hat Documentation** or
+   **Add AWS Knowledge**.
 3. On the server's card, turn on **Use for doc search**. Vault connects first. Red Hat opens its
-   sign-in page in your browser; Context7 needs no sign-in.
+   sign-in page in your browser; Context7 and AWS Knowledge need no sign-in.
 
 Doc search is off for every server until you turn it on. You can add any other documentation
 server by URL with **Add MCP server**, then turn on doc search for it the same way.
+
+## Manage servers
+
+Everything is on the server's card in **Plugins → MCP connections**:
+
+- **Add**: the one-click buttons under **Add a documentation server**, or **Add MCP server** with a name
+  and a Streamable HTTP URL.
+- **Remove**: **Remove** forgets the server and its sign-in. Notes you saved from it stay. A removed
+  one-click server gets its **Add** button back.
+- **Status**: the chip shows Connected, Disconnected, Needs sign-in or Error, with the error under it.
+  **Connect**, **Reconnect** or **Retry Connect** tries again. Added servers are listed under
+  **Documentation servers** (the built-in ones) and **Other MCP servers** (ones you added by URL).
+- **Check**: asks the server for its tool list and shows OK or the problem, how long it took and
+  when it was checked. It never opens a sign-in page and leaves the server connected or disconnected
+  as it was. A server that needs you to sign in shows "Needs sign-in"; click **Connect**. Problems are
+  in plain words, for example "Can't find docs.example.com. Check the address." or "No MCP server at
+  that address".
 
 ## Use it
 
@@ -44,6 +62,7 @@ A saved note starts with its source URL, the server, what was searched and the v
 |---|---|---|---|
 | **Context7** (`https://mcp.context7.com/mcp`) | none | **yes** | Open-source projects: Kubernetes, RHEL, Podman, Istio, Cilium, Ansible, Elasticsearch, HashiCorp Vault, Linux man pages, and many more |
 | **Red Hat Documentation** (`https://docs-mcp.api.redhat.com/mcp`) | Red Hat account, in your browser | no, but results for your version (from their link, e.g. `…/red_hat_enterprise_linux/9/…`) are labeled and listed first | Red Hat product docs: RHEL, OpenShift, Ansible Automation Platform |
+| **AWS Knowledge** (`https://knowledge-mcp.global.api.aws`) | none (rate-limited) | no; put the service in **Product**, for example `EKS` | AWS documentation, What's New posts, blogs and best practices. Subject to the [AWS Site Terms](https://aws.amazon.com/terms/) |
 
 Other documentation servers that work without sign-in, if you want to add one by URL:
 

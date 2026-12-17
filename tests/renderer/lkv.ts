@@ -864,6 +864,7 @@ export function createLkvMock(): LkvMock {
       setDocsSearch: vi.fn().mockImplementation((id: string, on: boolean) =>
         Promise.resolve(makeMcpServer(id, { docsSearch: on })),
       ),
+      check: vi.fn().mockResolvedValue({ ok: true, ms: 120, checkedAt: '2026-12-17T12:00:00.000Z', toolCount: 2 }),
     },
     docs: {
       search: vi.fn().mockResolvedValue({ serverId: 'context7', serverName: 'Context7', results: [], versioned: false, notes: [] }),

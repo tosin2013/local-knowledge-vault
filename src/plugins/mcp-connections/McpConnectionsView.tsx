@@ -26,14 +26,30 @@ import {
 import HubIcon from '@mui/icons-material/Hub'
 import AddIcon from '@mui/icons-material/Add'
 import type { VaultPluginRenderProps } from '../types'
-import type { McpPresetId, McpServerSummary, McpToolSummary } from '../../../electron/types'
+import type { McpCheckResult, McpPresetId, McpServerSummary, McpToolSummary } from '../../../electron/types'
 import { DocsSearchDialog } from '../../features/docs/DocsSearchDialog'
 
 /** Documentation presets (#463), in the order they're offered. */
 const DOCS_PRESETS: { id: Exclude<McpPresetId, 'notion'>; name: string; blurb: string }[] = [
   { id: 'context7', name: 'Context7', blurb: 'Open-source docs, incl. Kubernetes and RHEL · no sign-in · can search by version' },
   { id: 'redhat-docs', name: 'Red Hat Documentation', blurb: 'Red Hat product docs · Red Hat sign-in in your browser' },
+  { id: 'aws-knowledge', name: 'AWS Knowledge', blurb: 'AWS documentation, blogs and best practices · no sign-in' },
 ]
+
+/** One line describing a health check (#475): OK or the problem, how long it took, and when. */
+export function checkSummary(c: McpCheckResult, now: Date = new Date()): string {
+  const took = c.ms < 1000 ? `${c.ms} ms` : `${(c.ms / 1000).toFixed(1)} s`
+  const at = new Date(c.checkedAt)
+  const when = Number.isNaN(at.getTime())
+    ? ''
+    : ` · checked ${at.toDateString() === now.toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString()}`
+  if (c.ok) {
+    const tools = c.toolCount != null ? ` · ${c.toolCount} tool${c.toolCount === 1 ? '' : 's'}` : ''
+    return `OK · answered in ${took}${tools}${when}`
+  }
+  if (c.needsAuth) return `Needs sign-in · click Connect${when}`
+  return `Not answering: ${c.error || 'unknown error'} · after ${took}${when}`
+}
 
 function statusColor(
   status: McpServerSummary['status']
@@ -79,6 +95,8 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   const [newName, setNewName] = useState('')
   const [newUrl, setNewUrl] = useState('')
   const [docsOpen, setDocsOpen] = useState(false)
+  const [checks, setChecks] = useState<Record<string, McpCheckResult>>({})
+  const [checkingId, setCheckingId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     if (!window.lkv?.mcp?.listServers) {
@@ -205,6 +223,11 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
         delete next[id]
         return next
       })
+      setChecks((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
       await refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -226,6 +249,50 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
     } finally {
       setBusyId(null)
     }
+  }
+
+  /** Health check (#475). Never opens a sign-in; leaves the connection as it was. */
+  const checkServer = async (id: string) => {
+    if (!window.lkv?.mcp?.check) return
+    setCheckingId(id)
+    try {
+      const result = await window.lkv.mcp.check(id)
+      setChecks((prev) => ({ ...prev, [id]: result }))
+      // A check can change the status (e.g. to Needs sign-in), so the chip matches the line under it.
+      await refresh()
+    } catch (e) {
+      setChecks((prev) => ({
+        ...prev,
+        [id]: { ok: false, ms: 0, checkedAt: new Date().toISOString(), error: e instanceof Error ? e.message : String(e) },
+      }))
+    } finally {
+      setCheckingId(null)
+    }
+  }
+
+  const checkButton = (id: string) => (
+    <Button
+      size="small"
+      disabled={busyId !== null || checkingId !== null}
+      onClick={() => void checkServer(id)}
+      startIcon={checkingId === id ? <CircularProgress size={14} /> : undefined}
+    >
+      Check
+    </Button>
+  )
+
+  const checkLine = (id: string) => {
+    const c = checks[id]
+    if (!c) return null
+    return (
+      <Typography
+        variant="caption"
+        role="status"
+        sx={{ display: 'block', mt: 0.5, color: c.ok ? 'success.main' : c.needsAuth ? 'warning.main' : 'error.main' }}
+      >
+        {checkSummary(c)}
+      </Typography>
+    )
   }
 
   const addPreset = async (presetId: Exclude<McpPresetId, 'notion'>) => {
@@ -272,6 +339,109 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
 
   const notionServer = servers.find((s) => s.preset === 'notion' || s.id === 'notion')
   const otherServers = servers.filter((s) => s !== notionServer)
+  /** Built-in documentation servers get their own heading; servers added by URL are "Other". */
+  const isDocsPreset = (s: McpServerSummary) => DOCS_PRESETS.some((p) => p.id === s.preset)
+  const docServers = otherServers.filter(isDocsPreset)
+  const customServers = otherServers.filter((s) => !isDocsPreset(s))
+
+  const renderServerCard = (s: McpServerSummary) => (
+    <Card key={s.id} variant="outlined">
+      <CardContent>
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{
+            alignItems: 'center',
+            mb: 0.5,
+          }}>
+          <Typography variant="subtitle2" sx={{ flex: 1 }}>
+            {s.name}
+          </Typography>
+          <Chip size="small" label={statusLabel(s.status)} color={statusColor(s.status)} />
+        </Stack>
+        <Typography
+          variant="caption"
+          sx={{
+            color: 'text.secondary',
+            display: 'block',
+          }}>
+          <code>{s.url}</code>
+        </Typography>
+        {s.error && s.status !== 'connected' && (
+          <Typography variant="caption" color="error" sx={{
+            display: 'block',
+          }}>
+            {s.error}
+          </Typography>
+        )}
+        {renderAuthBusy(s.id, s.status)}
+        {checkLine(s.id)}
+        <FormControlLabel
+          sx={{ mt: 1 }}
+          control={
+            <Switch
+              size="small"
+              checked={s.docsSearch === true}
+              disabled={busyId !== null}
+              onChange={(e) => void toggleDocsSearch(s, e.target.checked)}
+            />
+          }
+          label={<Typography variant="body2">Use for doc search</Typography>}
+        />
+        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+          Ask and Chat can send your search words to this server. Only its read-only tools are used, and
+          nothing is saved until you click Save as note.
+        </Typography>
+      </CardContent>
+      <CardActions>
+        {s.status === 'authorizing' || busyId === s.id ? (
+          <Button size="small" color="warning" onClick={() => void cancelAuth(s.id)}>
+            Cancel sign-in
+          </Button>
+        ) : s.status === 'connected' ? (
+          <>
+            <Button size="small" disabled={busyId !== null} onClick={() => void disconnectServer(s.id)}>
+              Disconnect
+            </Button>
+            <Button size="small" disabled={busyId !== null} onClick={() => void refreshTools(s.id)}>
+              Refresh tools
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="small"
+            variant="contained"
+            disabled={busyId !== null}
+            onClick={() => void connectServer(s.id)}
+          >
+            {retryLabel(s.status)}
+          </Button>
+        )}
+        {s.status !== 'authorizing' && busyId !== s.id && checkButton(s.id)}
+        <Button size="small" color="error" disabled={busyId !== null} onClick={() => void removeServer(s.id)}>
+          Remove
+        </Button>
+      </CardActions>
+      {toolsById[s.id]?.length ? (
+        <Box sx={{ px: 2, pb: 2 }}>
+          <Divider sx={{ mb: 1 }} />
+          <List dense disablePadding>
+            {toolsById[s.id].map((t) => (
+              <ListItem key={t.name} disableGutters sx={{ py: 0.25 }}>
+                <ListItemText
+                  primary={t.name}
+                  secondary={t.description}
+                  slotProps={{
+                    primary: { variant: 'body2', sx: { fontFamily: 'monospace' } },
+                    secondary: { variant: 'caption' },
+                  }} />
+              </ListItem>
+            ))}
+          </List>
+        </Box>
+      ) : null}
+    </Card>
+  )
 
   const renderAuthBusy = (id: string, status?: McpServerSummary['status']) => {
     const waiting = status === 'authorizing' || busyId === id
@@ -362,7 +532,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
         <Card variant="outlined">
           <CardContent>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>
-              Documentation servers
+              Add a documentation server
             </Typography>
             <Stack spacing={1}>
               {DOCS_PRESETS.filter((p) => !servers.some((s) => s.preset === p.id)).map((p) => (
@@ -440,6 +610,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
             </Typography>
           )}
           {notionServer && renderAuthBusy(notionServer.id, notionServer.status)}
+          {notionServer && checkLine(notionServer.id)}
         </CardContent>
         <CardActions>
           {notionServer?.status === 'authorizing' || busyId === notionServer?.id || busyId === 'notion' ? (
@@ -485,6 +656,7 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
               </Button>
             </>
           )}
+          {notionServer && notionServer.status !== 'authorizing' && checkButton(notionServer.id)}
         </CardActions>
         {notionServer && (toolsById[notionServer.id]?.length || notionServer.toolCount) ? (
           <Box sx={{ px: 2, pb: 2 }}>
@@ -511,108 +683,19 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
         ) : null}
       </Card>
 
-      {otherServers.length > 0 && (
+      {docServers.length > 0 && (
+        <Typography variant="subtitle2" sx={{ mt: 1 }}>
+          Documentation servers
+        </Typography>
+      )}
+      {docServers.map(renderServerCard)}
+
+      {customServers.length > 0 && (
         <Typography variant="subtitle2" sx={{ mt: 1 }}>
           Other MCP servers
         </Typography>
       )}
-
-      {otherServers.map((s) => (
-        <Card key={s.id} variant="outlined">
-          <CardContent>
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                alignItems: 'center',
-                mb: 0.5,
-              }}>
-              <Typography variant="subtitle2" sx={{ flex: 1 }}>
-                {s.name}
-              </Typography>
-              <Chip size="small" label={statusLabel(s.status)} color={statusColor(s.status)} />
-            </Stack>
-            <Typography
-              variant="caption"
-              sx={{
-                color: 'text.secondary',
-                display: 'block',
-              }}>
-              <code>{s.url}</code>
-            </Typography>
-            {s.error && s.status !== 'connected' && (
-              <Typography variant="caption" color="error" sx={{
-                display: 'block',
-              }}>
-                {s.error}
-              </Typography>
-            )}
-            {renderAuthBusy(s.id, s.status)}
-            <FormControlLabel
-              sx={{ mt: 1 }}
-              control={
-                <Switch
-                  size="small"
-                  checked={s.docsSearch === true}
-                  disabled={busyId !== null}
-                  onChange={(e) => void toggleDocsSearch(s, e.target.checked)}
-                />
-              }
-              label={<Typography variant="body2">Use for doc search</Typography>}
-            />
-            <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
-              Ask and Chat can send your search words to this server. Only its read-only tools are used, and
-              nothing is saved until you click Save as note.
-            </Typography>
-          </CardContent>
-          <CardActions>
-            {s.status === 'authorizing' || busyId === s.id ? (
-              <Button size="small" color="warning" onClick={() => void cancelAuth(s.id)}>
-                Cancel sign-in
-              </Button>
-            ) : s.status === 'connected' ? (
-              <>
-                <Button size="small" disabled={busyId !== null} onClick={() => void disconnectServer(s.id)}>
-                  Disconnect
-                </Button>
-                <Button size="small" disabled={busyId !== null} onClick={() => void refreshTools(s.id)}>
-                  Refresh tools
-                </Button>
-              </>
-            ) : (
-              <Button
-                size="small"
-                variant="contained"
-                disabled={busyId !== null}
-                onClick={() => void connectServer(s.id)}
-              >
-                {retryLabel(s.status)}
-              </Button>
-            )}
-            <Button size="small" color="error" disabled={busyId !== null} onClick={() => void removeServer(s.id)}>
-              Remove
-            </Button>
-          </CardActions>
-          {toolsById[s.id]?.length ? (
-            <Box sx={{ px: 2, pb: 2 }}>
-              <Divider sx={{ mb: 1 }} />
-              <List dense disablePadding>
-                {toolsById[s.id].map((t) => (
-                  <ListItem key={t.name} disableGutters sx={{ py: 0.25 }}>
-                    <ListItemText
-                      primary={t.name}
-                      secondary={t.description}
-                      slotProps={{
-                        primary: { variant: 'body2', sx: { fontFamily: 'monospace' } },
-                        secondary: { variant: 'caption' },
-                      }} />
-                  </ListItem>
-                ))}
-              </List>
-            </Box>
-          ) : null}
-        </Card>
-      ))}
+      {customServers.map(renderServerCard)}
 
       <Alert severity="info" variant="outlined">
         <Typography variant="body2">

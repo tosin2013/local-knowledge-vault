@@ -23,6 +23,7 @@ describe('DocsSearchDialog (#463)', () => {
     lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { preset: 'context7', docsSearch: false })])
     render(<DocsSearchDialog open onClose={vi.fn()} />)
     expect(await screen.findByText(/No documentation server is turned on/)).toBeInTheDocument()
+    expect(screen.getByText(/add Context7, Red Hat Documentation or AWS Knowledge/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Search' })).toBeNull()
   })
 
@@ -139,6 +140,13 @@ describe('McpConnectionsView: documentation servers (#463)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add Context7' }))
     await waitFor(() => expect(lkv.mcp.addPreset).toHaveBeenCalledWith('context7'))
     expect(screen.getByRole('button', { name: 'Add Red Hat Documentation' })).toBeInTheDocument()
+  })
+
+  it('offers AWS Knowledge as a preset (#475)', async () => {
+    const lkv = lkvMock()
+    render(<McpConnectionsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add AWS Knowledge' }))
+    await waitFor(() => expect(lkv.mcp.addPreset).toHaveBeenCalledWith('aws-knowledge'))
   })
 
   it('hides a preset that is already added', async () => {

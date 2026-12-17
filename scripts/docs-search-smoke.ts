@@ -2,7 +2,8 @@
  * Headless smoke for documentation search over MCP, then save as note (#463).
  * Two local mock MCP servers, no network:
  *  - a Context7-shaped server (resolve-library-id + query-docs, which takes `version`);
- *  - a generic docs server (a search tool without `version`).
+ *  - a generic docs server (a search tool without `version`);
+ *  - an AWS Knowledge-shaped server (#475) answering with a real, shortened response.
  * Both also expose a write tool that doc search must never call.
  *
  *   npm run test:docs-search
@@ -37,6 +38,11 @@ async function rejects(fn: () => Promise<unknown>, re: RegExp, msg: string): Pro
     assert(re.test(m), `${msg} — "${m}"`)
   }
 }
+
+/** Real AWS Knowledge search text, shortened (scripts/fixtures/docs-search). */
+const AWS_TEXT: string = (
+  JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'docs-search', 'aws-knowledge-search.json'), 'utf8')) as { text: string }
+).text
 
 const calls: { server: string; tool: string; args: Record<string, unknown> }[] = []
 
@@ -125,6 +131,29 @@ function genericServer(): McpServer {
   return s
 }
 
+/** Shaped like AWS Knowledge (probed 2026-12-17): `aws___`-prefixed, all marked read-only. */
+function awsServer(): McpServer {
+  const s = new McpServer({ name: 'AWSKnowledgeMCP', version: '1.0.0' })
+  s.registerTool(
+    'aws___search_documentation',
+    {
+      description: 'Search AWS documentation',
+      inputSchema: { search_phrase: z.string(), limit: z.number().optional(), topics: z.array(z.string()).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      calls.push({ server: 'aws', tool: 'aws___search_documentation', args })
+      return { content: [{ type: 'text' as const, text: AWS_TEXT }] }
+    },
+  )
+  s.registerTool(
+    'aws___read_documentation',
+    { description: 'Read a page', inputSchema: { requests: z.array(z.object({ url: z.string() })) }, annotations: { readOnlyHint: true } },
+    async () => ({ content: [{ type: 'text' as const, text: 'page' }] }),
+  )
+  return s
+}
+
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let raw = ''
@@ -141,7 +170,7 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 }
 
 /** A stateless Streamable HTTP MCP server: a fresh server + transport per request. */
-function startServer(make: () => McpServer): Promise<{ url: string; close: () => Promise<void> }> {
+function startServer(make: () => McpServer, port = 0): Promise<{ url: string; close: () => Promise<void> }> {
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/mcp') {
@@ -162,9 +191,15 @@ function startServer(make: () => McpServer): Promise<{ url: string; close: () =>
     }
   })
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port
-      resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise((r) => server.close(() => r())) })
+      resolve({
+        url: `http://127.0.0.1:${port}/mcp`,
+        close: () => new Promise((r) => {
+          server.closeAllConnections()
+          server.close(() => r())
+        }),
+      })
     })
   })
 }
@@ -192,6 +227,12 @@ async function main(): Promise<void> {
   assert(parsed[1].version === 'v1.33' && parsed[1].source === '/kubernetes/website', 'version and source are carried')
   const fromJson = docs.parseDocResults(JSON.stringify([{ title: 'A', url: 'https://x.test/a', snippet: 'alpha' }]))
   assert(fromJson.length === 1 && fromJson[0].text === 'alpha' && fromJson[0].url === 'https://x.test/a', 'JSON result lists are read')
+  const aws = docs.parseDocResults(AWS_TEXT)
+  assert(aws.length === 3, 'AWS Knowledge results nested under content.result are read one by one')
+  assert(aws[1].title === 'EKS managed nodegroups' && aws[1].url === 'https://docs.aws.amazon.com/eks/latest/eksctl/nodegroup-managed.html', 'AWS titles and links are kept')
+  assert(aws[1].text.startsWith('## Upgrading managed nodegroups'), 'AWS text comes from context')
+  assert(docs.parseDocResults(JSON.stringify({ data: { results: [{ title: 'D', text: 'd' }] } })).length === 1, 'a list one level down under data is read')
+  assert(docs.parseDocResults(JSON.stringify({ a: { b: { results: [{ title: 'D', text: 'd' }] } } }), { fallbackTitle: 'q' }).length === 1, 'deeper nesting stays one result')
   const plain = docs.parseDocResults('Just one answer with no structure.', { fallbackTitle: 'q' })
   assert(plain.length === 1 && plain[0].version === undefined, 'unstructured text is one result, version unknown')
   assert(docs.firstLibraryId('- Context7-compatible library ID: /a/b\n- Context7-compatible library ID: /c/d') === '/a/b', 'first library id is picked')
@@ -213,6 +254,7 @@ async function main(): Promise<void> {
 
   const c7 = await startServer(context7Server)
   const gen = await startServer(genericServer)
+  const awsMock = await startServer(awsServer)
   try {
     console.log('\nPresets and the doc-search switch')
     const preset = mcp.addPresetServer('context7')
@@ -221,8 +263,12 @@ async function main(): Promise<void> {
     assert(mcp.addPresetServer('context7').id === 'context7' && mcp.listMcpServers().filter((s) => s.preset === 'context7').length === 1, 'adding the preset twice keeps one')
     const rh = mcp.addPresetServer('redhat-docs')
     assert(rh.url === 'https://docs-mcp.api.redhat.com/mcp' && rh.name === 'Red Hat Documentation', 'Red Hat preset is added')
+    const awsPreset = mcp.addPresetServer('aws-knowledge')
+    assert(awsPreset.id === 'aws-knowledge' && awsPreset.name === 'AWS Knowledge' && awsPreset.url === 'https://knowledge-mcp.global.api.aws', 'AWS Knowledge preset is added')
     await mcp.removeMcpServer('context7')
     await mcp.removeMcpServer('redhat-docs')
+    await mcp.removeMcpServer('aws-knowledge')
+    assert(!mcp.listMcpServers().some((s) => s.preset === 'aws-knowledge'), 'removing the AWS preset removes it')
 
     // Mock servers stand in for the real ones.
     const c7s = mcp.addMcpServer({ name: 'Context7 (mock)', url: c7.url })
@@ -276,6 +322,33 @@ async function main(): Promise<void> {
     assert(lvmNone.versioned === false && lvmNone.results.every((r) => r.version === undefined) && /none of these results show version 10/.test(lvmNone.notes[0] ?? ''), 'no result for the version: all unknown, with a note')
     assert(!calls.some((c) => c.tool === 'delete_library' || c.tool === 'create_page'), 'write tools were never called')
 
+    console.log('\nAWS Knowledge-shaped search (#475)')
+    const awss = mcp.addMcpServer({ name: 'AWS Knowledge (mock)', url: awsMock.url })
+    mcp.setDocsSearch(awss.id, true)
+    await mcp.connectMcpServer(awss.id)
+    const a = await docs.searchDocs({ serverId: awss.id, query: 'managed node group upgrade', product: 'EKS' })
+    const acall = calls.find((c) => c.tool === 'aws___search_documentation')
+    assert(acall?.args.search_phrase === 'EKS managed node group upgrade', 'the AWS search tool is picked and the words go in search_phrase')
+    assert(a.results.length === 3 && a.results.every((x) => x.url?.startsWith('https://')), 'AWS search gives three separate results with links')
+    const awsNote = docs.saveDocResult({ serverId: awss.id, result: a.results[1] })
+    assert(awsNote.title === 'EKS managed nodegroups' && awsNote.body.startsWith('Source URL: https://docs.aws.amazon.com/'), 'an AWS result is saved as a note with its link')
+    assert(searchQuery({ text: 'nodegroup' }).hits.some((h) => h.id === awsNote.id), 'the saved AWS note is found by search')
+
+    console.log('\nCheck status follows the server (#475)')
+    const flaky = await startServer(genericServer)
+    const flakyPort = Number(new URL(flaky.url).port)
+    const fl = mcp.addMcpServer({ name: 'Flaky docs', url: flaky.url })
+    await mcp.connectMcpServer(fl.id)
+    await flaky.close()
+    const down = await mcp.checkMcpServer(fl.id)
+    assert(down.ok === false && /^Nothing answered at 127\.0\.0\.1/.test(down.error ?? ''), `Check of a connected server that went down says so in plain words — "${down.error}"`)
+    await rejects(() => mcp.connectMcpServer(fl.id), /^Nothing answered at 127\.0\.0\.1/, 'a server that is down fails to connect, in plain words')
+    assert(mcp.listMcpServers().find((x) => x.id === fl.id)?.status === 'error', 'its chip says Error')
+    const back = await startServer(genericServer, flakyPort)
+    const ok = await mcp.checkMcpServer(fl.id)
+    assert(ok.ok === true && mcp.listMcpServers().find((x) => x.id === fl.id)?.status === 'disconnected', 'once it answers, Check clears the old Error chip')
+    await back.close()
+
     console.log('\nSave as note')
     const item = docs.saveDocResult({ serverId: c7s.id, result: r.results[0], project: 'CKA' })
     assert(item.id.startsWith('itm_') && item.title === 'Expose a Deployment as a Service', 'the result is saved as a note')
@@ -296,6 +369,7 @@ async function main(): Promise<void> {
   } finally {
     await c7.close()
     await gen.close()
+    await awsMock.close()
     closeDb()
   }
 

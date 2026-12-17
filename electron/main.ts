@@ -153,6 +153,7 @@ import {
   ensureNotionServer,
   addPresetServer,
   setDocsSearch,
+  checkMcpServer,
 } from './mcp-client'
 import { saveDocResult, searchDocs } from './docs-search'
 import { checkLabTask, examCoverage, generateLab, getLab, listLabs, missLabTask, suggestLabs, versionLeftovers } from './labs'
@@ -1198,6 +1199,7 @@ function registerIpc(): void {
   )
   ipcMain.handle('mcp:addPreset', (_e, presetId: McpPresetId) => addPresetServer(presetId))
   ipcMain.handle('mcp:setDocsSearch', (_e, id: string, on: boolean) => setDocsSearch(id, on === true))
+  ipcMain.handle('mcp:check', (_e, id: string) => checkMcpServer(String(id)))
   // Documentation search over MCP, then save as note (#463)
   ipcMain.handle('docs:search', (_e, input: DocsSearchInput) => searchDocs(input))
   ipcMain.handle('docs:save', (_e, input: DocsSaveInput) => saveDocResult(input))

@@ -344,7 +344,7 @@ async function main(): Promise<void> {
     // mcp
     'mcp:listServers', 'mcp:addServer', 'mcp:ensureNotion', 'mcp:removeServer',
     'mcp:connect', 'mcp:disconnect', 'mcp:cancelAuth', 'mcp:listTools', 'mcp:callTool',
-    'mcp:addPreset', 'mcp:setDocsSearch',
+    'mcp:addPreset', 'mcp:setDocsSearch', 'mcp:check',
     // documentation search over MCP (#463)
     'docs:search', 'docs:save',
     // hands-on labs (#464)
