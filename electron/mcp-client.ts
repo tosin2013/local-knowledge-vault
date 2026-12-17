@@ -830,7 +830,7 @@ export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = 
   } catch (e) {
     if (provider.signInRequired) {
       // The card's chip should agree with the check line.
-      statusOverride.set(id, { status: 'needs_auth', error: `Sign in to ${server.name}: click Connect.` })
+      statusOverride.set(id, { status: 'needs_auth' })
       return done({ ok: false, needsAuth: true, error: `${server.name} needs you to sign in. Click Connect.` })
     }
     return done({ ok: false, error: plainMcpError(errorText(e), server.url) })
