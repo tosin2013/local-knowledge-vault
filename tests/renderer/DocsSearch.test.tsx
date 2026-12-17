@@ -23,6 +23,7 @@ describe('DocsSearchDialog (#463)', () => {
     lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { preset: 'context7', docsSearch: false })])
     render(<DocsSearchDialog open onClose={vi.fn()} />)
     expect(await screen.findByText(/No documentation server is turned on/)).toBeInTheDocument()
+    expect(screen.getByText(/add Context7, Red Hat Documentation or AWS Knowledge/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Search' })).toBeNull()
   })
 

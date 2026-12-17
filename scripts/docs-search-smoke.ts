@@ -170,7 +170,7 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 }
 
 /** A stateless Streamable HTTP MCP server: a fresh server + transport per request. */
-function startServer(make: () => McpServer): Promise<{ url: string; close: () => Promise<void> }> {
+function startServer(make: () => McpServer, port = 0): Promise<{ url: string; close: () => Promise<void> }> {
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/mcp') {
@@ -191,9 +191,15 @@ function startServer(make: () => McpServer): Promise<{ url: string; close: () =>
     }
   })
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port
-      resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise((r) => server.close(() => r())) })
+      resolve({
+        url: `http://127.0.0.1:${port}/mcp`,
+        close: () => new Promise((r) => {
+          server.closeAllConnections()
+          server.close(() => r())
+        }),
+      })
     })
   })
 }
@@ -327,6 +333,21 @@ async function main(): Promise<void> {
     const awsNote = docs.saveDocResult({ serverId: awss.id, result: a.results[1] })
     assert(awsNote.title === 'EKS managed nodegroups' && awsNote.body.startsWith('Source URL: https://docs.aws.amazon.com/'), 'an AWS result is saved as a note with its link')
     assert(searchQuery({ text: 'nodegroup' }).hits.some((h) => h.id === awsNote.id), 'the saved AWS note is found by search')
+
+    console.log('\nCheck status follows the server (#475)')
+    const flaky = await startServer(genericServer)
+    const flakyPort = Number(new URL(flaky.url).port)
+    const fl = mcp.addMcpServer({ name: 'Flaky docs', url: flaky.url })
+    await mcp.connectMcpServer(fl.id)
+    await flaky.close()
+    const down = await mcp.checkMcpServer(fl.id)
+    assert(down.ok === false && /^Nothing answered at 127\.0\.0\.1/.test(down.error ?? ''), `Check of a connected server that went down says so in plain words — "${down.error}"`)
+    await rejects(() => mcp.connectMcpServer(fl.id), /^Nothing answered at 127\.0\.0\.1/, 'a server that is down fails to connect, in plain words')
+    assert(mcp.listMcpServers().find((x) => x.id === fl.id)?.status === 'error', 'its chip says Error')
+    const back = await startServer(genericServer, flakyPort)
+    const ok = await mcp.checkMcpServer(fl.id)
+    assert(ok.ok === true && mcp.listMcpServers().find((x) => x.id === fl.id)?.status === 'disconnected', 'once it answers, Check clears the old Error chip')
+    await back.close()
 
     console.log('\nSave as note')
     const item = docs.saveDocResult({ serverId: c7s.id, result: r.results[0], project: 'CKA' })

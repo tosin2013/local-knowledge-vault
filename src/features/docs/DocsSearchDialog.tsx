@@ -126,8 +126,8 @@ export function DocsSearchDialog({ open, onClose, initialQuery, project, onAskAg
       <DialogContent>
         {servers.length === 0 ? (
           <Alert severity="info" sx={{ mt: 1 }}>
-            No documentation server is turned on for search. Open Plugins → MCP connections, add Context7 or Red
-            Hat Documentation, and turn on <strong>Use for doc search</strong>.
+            No documentation server is turned on for search. Open Plugins → MCP connections, add Context7, Red
+            Hat Documentation or AWS Knowledge, and turn on <strong>Use for doc search</strong>.
           </Alert>
         ) : (
           <Stack spacing={2} sx={{ mt: 1 }}>

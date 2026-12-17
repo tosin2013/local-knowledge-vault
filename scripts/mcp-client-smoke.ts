@@ -30,6 +30,7 @@ import {
   listMcpTools,
   callMcpTool,
   checkMcpServer,
+  plainMcpError,
 } from '../electron/mcp-client'
 
 let passed = 0
@@ -343,7 +344,14 @@ async function main(): Promise<void> {
   assert(/sign in/i.test(preCheck.error ?? ''), 'the check says to sign in')
   assert(mockState.openExternalCount === 0, 'check did not open a browser')
   assert(typeof preCheck.ms === 'number' && !Number.isNaN(Date.parse(preCheck.checkedAt)), 'check reports time taken and when')
-  assert(listMcpServers().find((s) => s.id === added.id)?.status !== 'connected', 'check did not connect the server')
+  assert(listMcpServers().find((s) => s.id === added.id)?.status === 'needs_auth', 'after the check the status says Needs sign-in, matching the check')
+  try {
+    await connectMcpServer(added.id, { interactive: false })
+    assert(false, 'a quiet connect does not sign in')
+  } catch (e) {
+    assert(/Sign in to/.test(e instanceof Error ? e.message : String(e)) && listMcpServers().find((s) => s.id === added.id)?.status === 'needs_auth', 'a quiet connect that needs sign-in leaves Needs sign-in, not Error')
+  }
+  assert(mockState.openExternalCount === 0, 'still no browser opened')
 
   // --- connect (full OAuth flow, driven by the SDK's authProvider) ---
   console.log('Connect (OAuth)')
@@ -375,7 +383,14 @@ async function main(): Promise<void> {
   assert(listMcpServers().find((s) => s.id === added.id)?.status === 'disconnected', 'check leaves a disconnected server disconnected')
   const dead = addMcpServer({ name: 'Dead', url: 'http://127.0.0.1:9/mcp' })
   const deadCheck = await checkMcpServer(dead.id)
-  assert(deadCheck.ok === false && !deadCheck.needsAuth && !!deadCheck.error, 'check of an unreachable server reports the error')
+  assert(deadCheck.ok === false && !deadCheck.needsAuth && /^Nothing answered at 127\.0\.0\.1:9\./.test(deadCheck.error ?? ''), `check of an unreachable server reports it in plain words — "${deadCheck.error}"`)
+  try {
+    await connectMcpServer(dead.id)
+    assert(false, 'connecting to an unreachable server fails')
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e)
+    assert(/^Nothing answered at/.test(m) && listMcpServers().find((s) => s.id === dead.id)?.error === m, 'connect errors are in plain words too, on the card and thrown')
+  }
   await removeMcpServer(dead.id)
 
   // --- reconnect with still-valid tokens (no re-OAuth) ---
@@ -400,6 +415,20 @@ async function main(): Promise<void> {
   assert(refreshed.server.status === 'connected', 'refresh + reconnect succeeds')
   assert(mockState.refreshCount > beforeRefresh, 'refresh token flow was used')
   assert(mockState.openExternalCount === beforeRefreshOpen, 'refresh did not re-open the browser')
+
+  // --- plain-word errors (#475) ---
+  console.log('Plain-word errors')
+  const u = 'https://docs.example.test/mcp'
+  assert(plainMcpError('SSE error: TypeError: fetch failed: getaddrinfo ENOTFOUND docs.example.test', u) === "Can't find docs.example.test. Check the address.", 'unknown host')
+  assert(/^Nothing answered at docs\.example\.test\./.test(plainMcpError('fetch failed: connect ECONNREFUSED 1.2.3.4:443', u)), 'connection refused')
+  assert(/invalid security certificate/.test(plainMcpError('SSE error: TypeError: fetch failed: certificate has expired', u)), 'bad certificate')
+  assert(/^No MCP server at that address \(docs\.example\.test answered 404\)/.test(plainMcpError('SSE error: Non-200 status code (404)', u)), 'not an MCP server (404)')
+  assert(/refused the connection \(403\)/.test(plainMcpError('Error POSTing to endpoint (HTTP 403): Forbidden', u)), 'forbidden')
+  assert(/busy/.test(plainMcpError('Streamable HTTP error: HTTP 429', u)), 'rate limited')
+  assert(/had a problem \(502\)/.test(plainMcpError('SSE error: Non-200 status code (502)', u)), 'server error')
+  assert(plainMcpError('SSE error: TypeError: something odd', u) === 'something odd', 'other errors lose the transport prefixes')
+  assert(plainMcpError('x'.repeat(400), 'not a url').length === 158, 'long errors are shortened')
+  assert(plainMcpError('', 'not a url') === 'Unknown error', 'an empty error still says something')
 
   // --- remove ---
   console.log('Remove')

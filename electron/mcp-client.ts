@@ -702,9 +702,17 @@ export async function connectMcpServer(id: string, opts: { interactive?: boolean
     summary.toolCount = session.tools.length
     return { server: summary, tools: session.tools }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
+    const raw = errorText(e)
+    if (provider.signInRequired) {
+      // Report the sign-in, not the fallback transport's error that followed it.
+      const signIn = `Sign in to ${server.name} in Plugins → MCP connections first`
+      statusOverride.set(id, { status: 'needs_auth', error: signIn })
+      throw new Error(signIn)
+    }
+    const msg = plainMcpError(raw, server.url)
+    if (msg !== raw) console.warn(`[mcp] connect ${server.name}: ${raw}`)
     statusOverride.set(id, { status: 'error', error: msg })
-    throw e
+    throw msg === raw ? e : new Error(msg)
   }
 }
 
@@ -733,6 +741,43 @@ export async function callMcpTool(
     content: result.content,
     isError: Boolean(result.isError),
   }
+}
+
+/**
+ * A connection error in plain words (#475). Network, certificate and HTTP status errors
+ * get a short explanation; anything else keeps its message without the transport prefixes.
+ */
+export function plainMcpError(raw: string, url: string): string {
+  let host = url
+  try {
+    host = new URL(url).host
+  } catch {
+    /* keep the address as given */
+  }
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(raw)) return `Can't find ${host}. Check the address.`
+  if (/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|bad port|socket hang up/i.test(raw)) {
+    return `Nothing answered at ${host}. Check the address and that the server is running.`
+  }
+  if (/certificate|CERT_|SSL|TLS/i.test(raw)) return `${host} has an invalid security certificate, so Vault won't connect.`
+  const status = raw.match(/status code \(?(\d{3})\)?|HTTP (\d{3})/i)
+  const code = Number(status?.[1] ?? status?.[2])
+  if (code === 404 || code === 405) {
+    return `No MCP server at that address (${host} answered ${code}). Check the full address; it often ends in /mcp.`
+  }
+  if (code === 401 || code === 403) return `${host} refused the connection (${code}).`
+  if (code === 429) return `${host} is busy (too many requests). Try again in a minute.`
+  if (code >= 500 && code < 600) return `${host} had a problem (${code}). Try again later.`
+  const cleaned = raw.replace(/^(?:\s*(?:SSE error|Streamable HTTP error|Error POSTing to endpoint|TypeError|Error):\s*)+/i, '').replace(/^fetch failed:?\s*/i, '')
+  const text = cleaned.trim() || raw.trim() || 'Unknown error'
+  return text.length > 160 ? `${text.slice(0, 157)}…` : text
+}
+
+/** An error's message, plus its cause's code or message (fetch hides ECONNREFUSED there). */
+function errorText(e: unknown): string {
+  if (!(e instanceof Error)) return String(e)
+  const cause = (e as Error & { cause?: unknown }).cause as { code?: unknown; message?: unknown } | undefined
+  const extra = cause ? String(cause.code ?? cause.message ?? '') : ''
+  return extra && !e.message.includes(extra) ? `${e.message}: ${extra}` : e.message
 }
 
 /** How long a health check waits for a server before giving up (#475). */
@@ -769,7 +814,7 @@ export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = 
       session.tools = (listed.tools || []).map(toolSummary)
       return done({ ok: true, toolCount: session.tools.length })
     } catch (e) {
-      return done({ ok: false, error: e instanceof Error ? e.message : String(e) })
+      return done({ ok: false, error: plainMcpError(errorText(e), server.url) })
     }
   }
   const provider = new VaultOAuthProvider(id, server, false)
@@ -778,12 +823,17 @@ export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = 
     quiet = await withTimeout(connectMcpSession(server.url, provider), timeoutMs, server.name)
     const authFree = !getTokens(id)?.access_token
     if (server.authFree !== authFree) updateServer(id, { authFree })
+    // An old Error or Needs sign-in chip no longer applies; the server is simply not connected.
+    const prior = statusOverride.get(id)?.status
+    if (prior === 'error' || prior === 'needs_auth') statusOverride.set(id, { status: 'disconnected' })
     return done({ ok: true, toolCount: quiet.tools.length })
   } catch (e) {
     if (provider.signInRequired) {
+      // The card's chip should agree with the check line.
+      statusOverride.set(id, { status: 'needs_auth', error: `Sign in to ${server.name}: click Connect.` })
       return done({ ok: false, needsAuth: true, error: `${server.name} needs you to sign in. Click Connect.` })
     }
-    return done({ ok: false, error: e instanceof Error ? e.message : String(e) })
+    return done({ ok: false, error: plainMcpError(errorText(e), server.url) })
   } finally {
     if (quiet) {
       try {

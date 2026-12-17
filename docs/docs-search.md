@@ -11,7 +11,7 @@ exam's product version matter.
 ## Set it up
 
 1. Open **Plugins → MCP connections**.
-2. Under **Documentation servers**, click **Add Context7**, **Add Red Hat Documentation** or
+2. Under **Add a documentation server**, click **Add Context7**, **Add Red Hat Documentation** or
    **Add AWS Knowledge**.
 3. On the server's card, turn on **Use for doc search**. Vault connects first. Red Hat opens its
    sign-in page in your browser; Context7 and AWS Knowledge need no sign-in.
@@ -23,15 +23,18 @@ server by URL with **Add MCP server**, then turn on doc search for it the same w
 
 Everything is on the server's card in **Plugins → MCP connections**:
 
-- **Add**: the one-click buttons under **Documentation servers**, or **Add MCP server** with a name
+- **Add**: the one-click buttons under **Add a documentation server**, or **Add MCP server** with a name
   and a Streamable HTTP URL.
 - **Remove**: **Remove** forgets the server and its sign-in. Notes you saved from it stay. A removed
   one-click server gets its **Add** button back.
 - **Status**: the chip shows Connected, Disconnected, Needs sign-in or Error, with the error under it.
-  **Connect**, **Reconnect** or **Retry Connect** tries again.
+  **Connect**, **Reconnect** or **Retry Connect** tries again. Added servers are listed under
+  **Documentation servers** (the built-in ones) and **Other MCP servers** (ones you added by URL).
 - **Check**: asks the server for its tool list and shows OK or the problem, how long it took and
   when it was checked. It never opens a sign-in page and leaves the server connected or disconnected
-  as it was. A server that needs you to sign in shows "Needs sign-in"; click **Connect**.
+  as it was. A server that needs you to sign in shows "Needs sign-in"; click **Connect**. Problems are
+  in plain words, for example "Can't find docs.example.com. Check the address." or "No MCP server at
+  that address".
 
 ## Use it
 

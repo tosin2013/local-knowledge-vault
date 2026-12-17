@@ -111,3 +111,43 @@ describe('McpConnectionsView: Check (#475)', () => {
     expect(checkSummary({ ok: false, ms: 50, checkedAt: 'bad' }, now)).toBe('Not answering: unknown error · after 50 ms')
   })
 })
+
+describe('McpConnectionsView: headings and status after Check (#475)', () => {
+  it('lists built-in documentation servers under their own heading, apart from servers added by URL', async () => {
+    lkvMock().mcp.listServers.mockResolvedValue([
+      makeMcpServer('aws-knowledge', { name: 'AWS Knowledge', preset: 'aws-knowledge' }),
+      makeMcpServer('mcp_1', { name: 'My server', url: 'https://x/mcp' }),
+    ])
+    render(<McpConnectionsView />)
+    await screen.findByText('My server')
+    const headings = screen.getAllByText(/^(Documentation servers|Other MCP servers|Add a documentation server)$/).map((h) => h.textContent)
+    expect(headings).toEqual(['Add a documentation server', 'Documentation servers', 'Other MCP servers'])
+    const docs = screen.getByText('Documentation servers')
+    const other = screen.getByText('Other MCP servers')
+    const aws = screen.getByText('AWS Knowledge', { selector: 'h6, .MuiTypography-subtitle2' })
+    expect(docs.compareDocumentPosition(aws) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(other.compareDocumentPosition(aws) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('has no Other MCP servers heading when only built-in servers are added', async () => {
+    lkvMock().mcp.listServers.mockResolvedValue([makeMcpServer('context7', { name: 'Context7', preset: 'context7' })])
+    render(<McpConnectionsView />)
+    await screen.findByText('Documentation servers')
+    expect(screen.queryByText('Other MCP servers')).toBeNull()
+  })
+
+  it('refreshes the cards after a check so the chip matches the check line', async () => {
+    const lkv = lkvMock()
+    const signedOut = makeMcpServer('redhat-docs', { name: 'Red Hat Documentation', preset: 'redhat-docs', status: 'disconnected' })
+    lkv.mcp.listServers.mockResolvedValueOnce([signedOut]).mockResolvedValue([{ ...signedOut, status: 'needs_auth' }])
+    lkv.mcp.check.mockResolvedValue({ ok: false, ms: 900, checkedAt: '2026-12-17T12:00:00.000Z', needsAuth: true, error: 'needs sign-in' })
+    render(<McpConnectionsView />)
+    await screen.findByText('Red Hat Documentation', { selector: 'h6, .MuiTypography-subtitle2' })
+    expect(screen.getAllByText('Disconnected').length).toBeGreaterThan(0)
+    const checkButtons = screen.getAllByRole('button', { name: 'Check' })
+    fireEvent.click(checkButtons[checkButtons.length - 1])
+    expect(await screen.findByText(/^Needs sign-in · click Connect/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('Needs sign-in').length).toBeGreaterThan(0))
+  })
+})
+
