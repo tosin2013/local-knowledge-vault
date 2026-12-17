@@ -1193,6 +1193,8 @@ export interface McpServerSummary {
   preset?: McpPresetId | null
   /** The user allowed Ask and Chat to search this server's docs (#463). Off by default. */
   docsSearch?: boolean
+  /** The last Check of this server since Vault started (#475). */
+  lastCheck?: McpCheckResult
 }
 
 /**

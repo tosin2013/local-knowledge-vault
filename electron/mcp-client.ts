@@ -386,6 +386,11 @@ class VaultOAuthProvider implements OAuthClientProvider {
   private readonly interactive: boolean
   /** Set when the server asked for a browser sign-in this provider would not start. */
   signInRequired = false
+  /**
+   * A client registered during a quiet (non-interactive) connect. Kept in memory only, so a
+   * signed-out Check leaves nothing saved behind; Connect registers again and saves (#475).
+   */
+  private quietClient: OAuthClientInformationMixed | null = null
 
   constructor(id: string, server: StoredServer, interactive = true) {
     this.id = id
@@ -413,6 +418,7 @@ class VaultOAuthProvider implements OAuthClientProvider {
   }
 
   clientInformation(): OAuthClientInformationMixed | undefined {
+    if (this.quietClient) return this.quietClient
     const c = this.server.client
     if (!c?.client_id) return undefined
     return {
@@ -424,6 +430,10 @@ class VaultOAuthProvider implements OAuthClientProvider {
   }
 
   saveClientInformation(info: OAuthClientInformationMixed): void {
+    if (!this.interactive) {
+      this.quietClient = info
+      return
+    }
     this.server = updateServer(this.id, {
       client: {
         client_id: info.client_id,
@@ -504,15 +514,25 @@ function sseUrlFromMcp(mcpUrl: string): string {
   }
 }
 
+/** fetch that also stops when `signal` aborts, so a timed-out check cancels its requests (#475). */
+function fetchWithSignal(signal: AbortSignal): typeof fetch {
+  return (input, init) => {
+    const signals = init?.signal ? [init.signal, signal] : [signal]
+    return fetch(input, { ...init, signal: AbortSignal.any(signals) })
+  }
+}
+
 async function connectMcpSession(
   mcpUrl: string,
-  provider: VaultOAuthProvider
+  provider: VaultOAuthProvider,
+  signal?: AbortSignal
 ): Promise<LiveSession> {
   const makeTransport = (kind: 'streamable-http' | 'sse') => {
     const url = kind === 'streamable-http' ? new URL(mcpUrl) : new URL(sseUrlFromMcp(mcpUrl))
     const opts = {
       authProvider: provider,
       requestInit: { headers: { 'User-Agent': USER_AGENT } },
+      ...(signal ? { fetch: fetchWithSignal(signal) } : {}),
     }
     return kind === 'streamable-http'
       ? new StreamableHTTPClientTransport(url, opts)
@@ -520,8 +540,12 @@ async function connectMcpSession(
   }
 
   const connectOnce = async (kind: 'streamable-http' | 'sse'): Promise<LiveSession> => {
+    signal?.throwIfAborted()
     let transport = makeTransport(kind)
     let client = new Client({ name: CLIENT_NAME, version: '1.0.0' }, { capabilities: {} })
+    // On abort, close whatever client is current, so nothing stays open after a timeout.
+    const closeOnAbort = () => void client.close().catch(() => undefined)
+    signal?.addEventListener('abort', closeOnAbort, { once: true })
 
     try {
       await client.connect(transport)
@@ -547,14 +571,16 @@ async function connectMcpSession(
       await client.connect(transport)
     }
 
-    const listed = await client.listTools()
+    const listed = await client.listTools(undefined, signal ? { signal } : undefined)
     const tools: McpToolSummary[] = (listed.tools || []).map(toolSummary)
+    signal?.removeEventListener('abort', closeOnAbort)
     return { client, tools, transport: kind }
   }
 
   try {
     return await connectOnce('streamable-http')
   } catch (err) {
+    if (signal?.aborted) throw err
     console.warn('[mcp] Streamable HTTP failed, falling back to SSE:', err)
     return await connectOnce('sse')
   }
@@ -602,6 +628,7 @@ function summarizeServer(s: StoredServer): McpServerSummary {
     userId: tokens?.user_id,
     emailDomain: tokens?.email_domain,
     preset: s.preset ?? null,
+    ...(lastChecks.has(s.id) ? { lastCheck: lastChecks.get(s.id) } : {}),
     docsSearch: s.docsSearch === true,
   }
 }
@@ -614,16 +641,16 @@ export function listMcpServers(): McpServerSummary[] {
 export function addMcpServer(input: McpAddServerInput): McpServerSummary {
   const name = (input.name || '').trim()
   const url = (input.url || '').trim()
-  if (!name) throw new Error('Name is required')
-  if (!url) throw new Error('URL is required')
+  if (!name) throw new Error('Enter a name for the server.')
+  if (!url) throw new Error('Enter the server address.')
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error('Invalid MCP server URL')
+    throw new Error("That isn't a full web address. It should start with https://, like https://example.com/mcp.")
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('MCP URL must be http(s)')
+    throw new Error('The address must start with https:// (or http:// for a server on this computer).')
   }
   ensureNotionPreset()
   const data = readServersFile()
@@ -654,6 +681,7 @@ export async function removeMcpServer(id: string): Promise<boolean> {
   await disconnectLive(id)
   clearTokens(id)
   statusOverride.delete(id)
+  lastChecks.delete(id)
   const data = readServersFile()
   const before = data.servers.length
   data.servers = data.servers.filter((s) => s.id !== id)
@@ -784,13 +812,24 @@ function errorText(e: unknown): string {
 /** How long a health check waits for a server before giving up (#475). */
 export const MCP_CHECK_TIMEOUT_MS = 15_000
 
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+/**
+ * Run `work` with a deadline. When time runs out, the controller is aborted, which cancels the
+ * requests and closes the connection `work` started, rather than leaving it running (#475).
+ */
+function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, what: string): Promise<T> {
+  const controller = new AbortController()
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} seconds`)), ms)
+    timer = setTimeout(() => {
+      reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} seconds`))
+      controller.abort()
+    }, ms)
   })
-  return Promise.race([p, timeout]).finally(() => clearTimeout(timer))
+  return Promise.race([work(controller.signal), timeout]).finally(() => clearTimeout(timer))
 }
+
+/** The last Check per server, kept while Vault runs so it is still there after leaving the page (#475). */
+const lastChecks = new Map<string, McpCheckResult>()
 
 /**
  * Health check (#475): ask the server for its tool list and time the answer.
@@ -803,15 +842,15 @@ export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = 
   if (!server) throw new Error(`MCP server not found: ${id}`)
   const timeoutMs = opts.timeoutMs ?? MCP_CHECK_TIMEOUT_MS
   const started = Date.now()
-  const done = (r: Omit<McpCheckResult, 'ms' | 'checkedAt'>): McpCheckResult => ({
-    ...r,
-    ms: Date.now() - started,
-    checkedAt: new Date().toISOString(),
-  })
+  const done = (r: Omit<McpCheckResult, 'ms' | 'checkedAt'>): McpCheckResult => {
+    const result = { ...r, ms: Date.now() - started, checkedAt: new Date().toISOString() }
+    lastChecks.set(id, result)
+    return result
+  }
   const session = live.get(id)
   if (session) {
     try {
-      const listed = await withTimeout(session.client.listTools(), timeoutMs, server.name)
+      const listed = await withTimeout((signal) => session.client.listTools(undefined, { signal }), timeoutMs, server.name)
       session.tools = (listed.tools || []).map(toolSummary)
       return done({ ok: true, toolCount: session.tools.length })
     } catch (e) {
@@ -821,7 +860,7 @@ export async function checkMcpServer(id: string, opts: { timeoutMs?: number } = 
   const provider = new VaultOAuthProvider(id, server, false)
   let quiet: LiveSession | null = null
   try {
-    quiet = await withTimeout(connectMcpSession(server.url, provider), timeoutMs, server.name)
+    quiet = await withTimeout((signal) => connectMcpSession(server.url, provider, signal), timeoutMs, server.name)
     const authFree = !getTokens(id)?.access_token
     if (server.authFree !== authFree) updateServer(id, { authFree })
     // An old Error or Needs sign-in chip no longer applies; the server is simply not connected.
