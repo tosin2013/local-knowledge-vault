@@ -93,6 +93,7 @@ Linux/macOS, or a new Windows user), and a window of about 1280×800.
 - [ ] macOS: first launch after the keychain prompt shows the window (#439). Try **Allow** once and **Deny** once
 - [ ] Plugins → MCP connections: **Add Context7**, turn on **Use for doc search**, search with a product and version, **Save as note**, then Ask cites the saved note (#463)
 - [ ] MCP connections: **Add AWS Knowledge**, search "EKS managed node group upgrade" (separate titled results with links), and **Check** shows OK for Context7 and AWS and "Needs sign-in" for Red Hat when signed out, without opening a browser (#475)
+- [ ] MCP connections at about 1280×870 with four or more servers added: the page scrolls and every card shows its Check and Remove buttons (#477)
 - [ ] Study → Labs: set the exam product and version, **Make a lab**, **Show solution** (steps cite notes or say "Not in your notes"), paste output for a check, **I couldn't do it** makes cards due in Study (#464)
 - [ ] Labs: paste exam objectives, **Make a lab** for one with no lab, and **Suggest a lab** shows reasons (#464, #469)
 - [ ] Upgrade: open a vault from the previous release; notes, Study cards and labs are there
