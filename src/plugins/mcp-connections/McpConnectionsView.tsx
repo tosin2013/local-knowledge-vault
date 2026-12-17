@@ -307,7 +307,20 @@ export function McpConnectionsView({ onClose }: VaultPluginRenderProps) {
   }
 
   return (
-    <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5, height: '100%', overflow: 'auto' }}>
+    <Box
+      data-testid="mcp-connections-page"
+      sx={{
+        p: 1.5,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5,
+        height: '100%',
+        overflow: 'auto',
+        // Keep every card at its natural height so the page scrolls instead of the cards
+        // shrinking and clipping their buttons (MUI Cards hide overflow) (#477).
+        '& > *': { flexShrink: 0 },
+      }}
+    >
       <Stack direction="row" spacing={1} sx={{
         alignItems: 'center',
       }}>

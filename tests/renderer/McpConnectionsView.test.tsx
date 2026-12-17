@@ -3,6 +3,23 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { McpConnectionsView } from '../../src/plugins/mcp-connections/McpConnectionsView'
 import { lkvMock, makeMcpServer, makeMcpTool } from './lkv'
 
+describe('McpConnectionsView: layout (#477)', () => {
+  it('keeps every card at its natural height so the page scrolls instead of clipping them', async () => {
+    const lkv = lkvMock()
+    lkv.mcp.listServers.mockResolvedValue([
+      makeMcpServer('context7', { name: 'Context7', preset: 'context7' }),
+      makeMcpServer('mcp_1', { name: 'Other', url: 'https://x/mcp' }),
+    ])
+    render(<McpConnectionsView />)
+    await screen.findByText('Other')
+    const page = screen.getByTestId('mcp-connections-page')
+    expect(getComputedStyle(page).overflow).toBe('auto')
+    const children = Array.from(page.children)
+    expect(children.filter((c) => c.classList.contains('MuiCard-root')).length).toBeGreaterThanOrEqual(3)
+    for (const child of children) expect(getComputedStyle(child).flexShrink).toBe('0')
+  })
+})
+
 describe('McpConnectionsView', () => {
   it('renders the Notion card and connect CTA', async () => {
     render(<McpConnectionsView />)
